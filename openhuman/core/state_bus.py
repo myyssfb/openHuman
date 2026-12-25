@@ -1,4 +1,4 @@
-"""Pluggable State Bus: manages dynamic state dimensions without hardcoding domain logic."""
+"""Pluggable State & Drive Bus: manages dynamic internal states and endogenous drive impulses."""
 
 from __future__ import annotations
 
@@ -21,14 +21,25 @@ class StateSignal(BaseModel):
     summary: str
 
 
+class DriveImpulse(BaseModel):
+    """Endogenous motivation signal emitted during idle pulse() ticks (no user input required)."""
+
+    plugin_name: str
+    drive_type: str = Field(description="e.g. 'social_connection', 'curiosity', 'rest_reflect'")
+    urgency: float = Field(default=0.0, ge=0.0, le=1.0)
+    action_hint: str = Field(default="initiate", description="'initiate', 'reflect', or 'silent'")
+    reason: str
+    topic_hint: str = ""
+
+
 @runtime_checkable
 class StatePlugin(Protocol):
-    """Contract for any pluggable dynamic state dimension (mood, relationship, energy, etc.)."""
+    """Contract for any pluggable dynamic state/drive dimension (mood, relationship, vitality, etc.)."""
 
     name: str
 
     def tick(self, elapsed_hours: float) -> None:
-        """Apply natural time decay / homeostatic drift over elapsed_hours."""
+        """Apply natural time decay / homeostatic drift / drive accumulation over elapsed_hours."""
 
     def on_event(self, event: InteractionEvent) -> dict[str, float]:
         """Deterministically update internal values from an InteractionEvent and return deltas."""
@@ -74,7 +85,6 @@ class StateBus:
 
     def apply_event(self, event: InteractionEvent) -> dict[str, dict[str, float]]:
         deltas: dict[str, dict[str, float]] = {}
-        # Build primary + discounted secondary events so multi-intent utterances update all relevant plugins
         events_to_apply: list[InteractionEvent] = [event]
         for sec_type in event.secondary_events:
             if sec_type != event.event_type:
@@ -106,6 +116,23 @@ class StateBus:
             signals.extend(plugin.emit_signals())
         signals.sort(key=lambda s: s.priority, reverse=True)
         return signals
+
+    def collect_drives(self) -> list[DriveImpulse]:
+        """Collect optional endogenous drive impulses from plugins implementing emit_drives()."""
+        drives: list[DriveImpulse] = []
+        for plugin in self._plugins.values():
+            emit_fn = getattr(plugin, "emit_drives", None)
+            if callable(emit_fn):
+                drives.extend(emit_fn())
+        drives.sort(key=lambda d: d.urgency, reverse=True)
+        return drives
+
+    def notify_autonomous_action(self, action_type: str, drive: DriveImpulse | None = None) -> None:
+        """Let drive plugins discharge or update state after an autonomous pulse action."""
+        for plugin in self._plugins.values():
+            hook = getattr(plugin, "on_autonomous_action", None)
+            if callable(hook):
+                hook(action_type, drive)
 
     def snapshot(self) -> dict[str, dict[str, Any]]:
         return {name: plugin.snapshot() for name, plugin in self._plugins.items()}

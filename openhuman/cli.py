@@ -1,4 +1,4 @@
-"""Command-line entry point for openHuman V0.0.2."""
+"""Command-line entry point for openHuman V0.1.0."""
 
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ def run_dual_demo(
         if use_live
         else "Deterministic Mock"
     )
-    print(f"=== openHuman V0.0.4 Dual-Instance Demo ({mode_desc}) ===\n")
+    print(f"=== openHuman V0.1.0 Dual-Instance Demo ({mode_desc}) ===\n")
     for idx, (utterance, dt_hours) in enumerate(script, start=1):
         print(f"--- Turn {idx} (+{dt_hours}h) | User: {utterance}")
         for label, engine in [("老林 (同事)", twin), ("阿苏 (朋友)", companion)]:
@@ -127,15 +127,18 @@ def run_dual_demo(
             d = res.trace.directive
             ev = res.trace.event
             sec = f"+{[e.value for e in ev.secondary_events]}" if ev.secondary_events else ""
-            print(f"  [{label}] plugins={engine.state_bus.plugin_names} | event={ev.event_type.value}{sec}")
+            print(
+                f"  [{label}] surface={engine.surface.name} | plugins={engine.state_bus.plugin_names} "
+                f"| event={ev.event_type.value}{sec}"
+            )
             print(f"    state  : {res.trace.state_after}")
             print(
-                f"    stance : {d.stance.value} | burst={d.burst_mode.value} | "
-                f"interests={d.interest_matched} | recalled={len(res.trace.recalled_memories)}"
+                f"    stance : {d.stance.value} | engagement={d.engagement.value} | "
+                f"mem_bias=(def={d.memory_shift.defense_bias:+.2f}, trust={d.memory_shift.trust_bias:+.2f})"
             )
             if res.trace.inner_thought:
                 print(f"    inner  : {res.trace.inner_thought}")
-            print(f"    reply  : {res.reply}")
+            print("    reply  :", " / ".join(res.reply.splitlines()))
         print()
 
     print("=== Idle Sleep Consolidation (+72h) ===")
@@ -155,7 +158,7 @@ def run_everyday_demo(
     use_llm_classifier: bool = True,
     use_llm_consolidate: bool = True,
 ) -> None:
-    """Demonstrate all 4 V0.0.4 lived-context capabilities: PersonalLife, AmbientContext, BurstMode, Warmth."""
+    """Demonstrate pluggable IMBubbleSurface + AmbientContext + PersonalLife + Engagement asymmetry."""
     llm, classifier, embedder, consolidation_llm, settings = _build_runtime_components(
         use_live=use_live,
         model_override=model_override,
@@ -221,13 +224,8 @@ def run_everyday_demo(
         ),
     ]
 
-    mode_desc = (
-        f"LIVE LLM={settings.model} | classifier={'LLM' if use_llm_classifier else 'heuristic'} | "
-        f"embed={settings.embed_model or 'lexical-only'}"
-        if use_live
-        else "Deterministic Mock"
-    )
-    print(f"=== openHuman V0.0.4 Everyday Lived-Context Demo ({mode_desc}) ===\n")
+    mode_desc = f"LIVE LLM={settings.model}" if use_live else "Deterministic Mock"
+    print(f"=== openHuman V0.1.0 Everyday Surface Demo ({mode_desc}) ===\n")
     for idx, (utterance, dt_hours, amb_twin, amb_comp) in enumerate(script, start=1):
         print(f"--- Turn {idx} (+{dt_hours}h) | 你: {utterance}")
         for label, engine, amb in [
@@ -236,15 +234,73 @@ def run_everyday_demo(
         ]:
             res = engine.step(utterance, elapsed_hours=dt_hours, ambient=amb)
             d = res.trace.directive
-            ev = res.trace.event
             print(
-                f"  [{label}] stance={d.stance.value} | burst={d.burst_mode.value} "
-                f"| interests={d.interest_matched} | event={ev.event_type.value}"
+                f"  [{label}] stance={d.stance.value} | engagement={d.engagement.value} "
+                f"| interests={d.interest_matched}"
             )
             if res.trace.inner_thought:
                 print(f"    心里想: {res.trace.inner_thought}")
             print("    发出来:", " / ".join(res.reply.splitlines()))
         print()
+
+
+def run_pulse_demo(
+    *,
+    use_live: bool = False,
+    model_override: str | None = None,
+    use_embed: bool = True,
+    use_llm_classifier: bool = True,
+    use_llm_consolidate: bool = True,
+) -> None:
+    """Demonstrate endogenous autonomous heartbeat pulse(): SILENT -> INITIATE -> REFLECT with zero user input."""
+    llm, classifier, embedder, consolidation_llm, settings = _build_runtime_components(
+        use_live=use_live,
+        model_override=model_override,
+        use_embed=use_embed,
+        use_llm_classifier=use_llm_classifier,
+        use_llm_consolidate=use_llm_consolidate,
+    )
+    agent = build_engine_from_config(
+        "autonomous_agent",
+        llm=llm,
+        classifier=classifier,
+        embedder=embedder,
+        consolidation_llm=consolidation_llm,
+        max_tokens=settings.max_tokens,
+        temperature=settings.temperature,
+    )
+
+    mode_desc = f"LIVE LLM={settings.model}" if use_live else "Deterministic Mock"
+    print(f"=== openHuman V0.1.0 Endogenous Pulse Demo ({mode_desc}) ===")
+    print(f"Instance: {agent.identity.name} | surface={agent.surface.name} | plugins={agent.state_bus.plugin_names}\n")
+
+    # Seed one real interaction so the agent has something in memory to carry forward
+    r0 = agent.step(
+        "最近我在琢磨怎么做一个真正内驱的人格系统，先丢给你个念头，晚点再聊。",
+        ambient=AmbientContext(time_of_day="上午 10:00", current_activity="刚启动进入清醒状态"),
+    )
+    print(f"[Seed Turn @ 0.0h] Reply: {r0.reply}\n")
+
+    # Now NO user speaks — simulate autonomous heartbeat pulses over time
+    pulses: list[tuple[float, AmbientContext]] = [
+        (1.0, AmbientContext(time_of_day="上午 11:00", current_activity="安静发呆")),
+        (4.0, AmbientContext(time_of_day="下午 15:00", current_activity="刚翻了几条社区帖子", recent_self_events=["看到有人讨论电子生命长期记忆衰减"])),
+        (6.0, AmbientContext(time_of_day="晚上 21:00", current_activity="夜里安静下来，脑子里还在转白天的事")),
+        (14.0, AmbientContext(time_of_day="次日中午 11:00", current_activity="静置了一整夜")),
+    ]
+    for step_idx, (dt, amb) in enumerate(pulses, start=1):
+        pr = agent.pulse(elapsed_hours=dt, ambient=amb)
+        print(f"--- Pulse {step_idx} (+{dt}h -> {pr.clock_hour:.1f}h) | action={pr.action.value.upper()}")
+        print(f"    reason : {pr.reason}")
+        if pr.drive:
+            print(f"    drive  : {pr.drive.drive_type} (urgency={pr.drive.urgency:.2f})")
+        if pr.inner_thought:
+            print(f"    inner  : {pr.inner_thought}")
+        if pr.content:
+            print(f"    output : {pr.content}")
+        if pr.consolidation:
+            print(f"    sleep  : {pr.consolidation.reflection_note}")
+        print(f"    state  : {pr.state_after}\n")
 
 
 def run_chat(
@@ -265,6 +321,7 @@ def run_chat(
         use_llm_consolidate=use_llm_consolidate,
     )
     store = SQLiteMemoryStore(db_path, embedder=embedder)
+    persist = db_path != ":memory:"
     engine = build_engine_from_config(
         instance_name,
         llm=llm,
@@ -273,10 +330,13 @@ def run_chat(
         consolidation_llm=consolidation_llm,
         max_tokens=settings.max_tokens,
         temperature=settings.temperature,
+        auto_persist=persist,
+        auto_load=persist,
     )
+    resumed = f"resumed @ {engine.clock_hour:.1f}h, {engine.turn_count} turns" if engine.turn_count > 0 else "fresh session"
     print(
-        f"Loaded instance '{engine.identity.name}' (plugins={engine.state_bus.plugin_names}, "
-        f"embed={'on' if embedder else 'off'}). Type '/sleep' or '/quit'."
+        f"Loaded '{engine.identity.name}' ({resumed} | surface={engine.surface.name} | "
+        f"plugins={engine.state_bus.plugin_names}). Commands: /pulse, /sleep, /quit"
     )
     try:
         while True:
@@ -284,7 +344,20 @@ def run_chat(
             if not user_text:
                 continue
             if user_text == "/quit":
+                if persist:
+                    engine.save()
                 break
+            if user_text == "/pulse":
+                pr = engine.pulse(elapsed_hours=4.0)
+                print(f"[Pulse -> {pr.action.value}] {pr.reason}")
+                if pr.inner_thought:
+                    print(f"  [Inner] {pr.inner_thought}")
+                if pr.content:
+                    print(f"{engine.identity.name}> {pr.content}")
+                if pr.consolidation:
+                    print(f"  [Consolidation] {pr.consolidation.reflection_note}")
+                print(f"  [State] {pr.state_after}")
+                continue
             if user_text == "/sleep":
                 rep = engine.sleep_consolidate(elapsed_hours=24.0)
                 print(f"[Consolidation] {rep.reflection_note}")
@@ -299,26 +372,28 @@ def run_chat(
                 print(f"  [Inner] {res.trace.inner_thought}")
             print(f"{engine.identity.name}> {res.reply}")
             print(
-                f"  [Trace] stance={res.trace.directive.stance.value} | event={ev.event_type.value}{sec} "
-                f"| recalled={len(res.trace.recalled_memories)} | state={res.trace.state_after}"
+                f"  [Trace] stance={res.trace.directive.stance.value} | "
+                f"engagement={res.trace.directive.engagement.value} | event={ev.event_type.value}{sec} | "
+                f"state={res.trace.state_after}"
             )
     finally:
         store.close()
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="openhuman", description="openHuman V0.0.4 cognitive runtime CLI")
+    parser = argparse.ArgumentParser(prog="openhuman", description="openHuman V0.1.0 endogenous cognitive runtime CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     for name, help_text in [
         ("dual-demo", "Run dual-instance contrast demo with zero kernel changes"),
-        ("everyday-demo", "Run everyday lived-context demo with AmbientContext & asymmetric rhythm"),
-        ("chat", "Interactive chat with a configured instance"),
+        ("everyday-demo", "Run everyday IM surface demo with AmbientContext & engagement asymmetry"),
+        ("pulse-demo", "Run autonomous endogenous heartbeat pulse() demo without user input"),
+        ("chat", "Interactive chat with SQLite state & memory persistence"),
     ]:
         p = sub.add_parser(name, help=help_text)
         if name == "chat":
             p.add_argument("instance", default="workplace_twin", nargs="?")
-            p.add_argument("--db", default=":memory:", help="SQLite memory database file path")
+            p.add_argument("--db", default=":memory:", help="SQLite file path (auto-saves & resumes full state)")
         p.add_argument("--live", action="store_true", help="Use OpenAI-compatible API via env / .env")
         p.add_argument("--model", default=None, help="Override chat model ID for A/B comparison")
         p.add_argument("--no-embed", action="store_true", help="Disable embedding retrieval (lexical only)")
@@ -337,6 +412,8 @@ def main(argv: list[str] | None = None) -> None:
         run_dual_demo(**common)
     elif args.cmd == "everyday-demo":
         run_everyday_demo(**common)
+    elif args.cmd == "pulse-demo":
+        run_pulse_demo(**common)
     elif args.cmd == "chat":
         run_chat(args.instance, db_path=args.db, **common)
 

@@ -90,6 +90,36 @@ class SQLiteMemoryStore:
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_instance_tier ON memories(instance_id, tier)"
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS runtime_state (
+                    instance_id TEXT PRIMARY KEY,
+                    snapshot_json TEXT NOT NULL,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+
+    def save_runtime_state(self, instance_id: str, snapshot: dict) -> None:
+        """Persist full engine runtime snapshot (clock, state_bus, ambient, dialogue history)."""
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO runtime_state (instance_id, snapshot_json, updated_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+                """,
+                (instance_id, json.dumps(snapshot, ensure_ascii=False)),
+            )
+
+    def load_runtime_state(self, instance_id: str) -> dict | None:
+        """Load persisted engine runtime snapshot if present."""
+        row = self._conn.execute(
+            "SELECT snapshot_json FROM runtime_state WHERE instance_id = ?",
+            (instance_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return json.loads(row["snapshot_json"])
 
     def close(self) -> None:
         self._conn.close()

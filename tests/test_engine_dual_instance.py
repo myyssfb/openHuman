@@ -9,7 +9,7 @@ def test_dual_instance_diverges_without_changing_kernel_code() -> None:
 
     # Different state plugins mounted purely by JSON config
     assert twin.state_bus.plugin_names == ["work_boundary"]
-    assert companion.state_bus.plugin_names == ["mood", "relationship"]
+    assert companion.state_bus.plugin_names == ["mood", "relationship", "vitality_drive"]
 
     script_20_turns: list[tuple[str, float]] = [
         ("最近项目排期压得我压力好大，晚上有点焦虑。", 0.0),

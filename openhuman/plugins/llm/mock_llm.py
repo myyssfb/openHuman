@@ -126,49 +126,36 @@ class DeterministicMockLLM:
         lens = self._extract_line(system_text, "- 注意力重心：") or self._extract_line(
             system_text, "- Perception Lens:"
         )
-        goal = self._extract_line(system_text, "- 当前优先级：") or self._extract_line(
-            system_text, "- Goal Priority Order:"
-        )
-        tone = self._extract_line(system_text, "- 说话状态：") or self._extract_line(
-            system_text, "- Tone & Rhythm:"
-        )
-        mode = self._extract_line(system_text, "- 思考节奏：") or self._extract_line(
-            system_text, "- Reasoning Mode:"
-        )
-        has_memory = ("此刻顺带想起的过往：" in system_text) or ("Recalled Relevant Memories:" in system_text)
-        top_goal = goal.split(">")[0].strip() if goal else "respond naturally"
+        stance_line = self._extract_line(system_text, "- 行为姿态：")
+        has_memory = ("召回的相关记忆：" in system_text) or ("Recalled Relevant Memories:" in system_text)
 
-        if "defend_hard_boundaries" in top_goal or "restate_clear_boundaries" in top_goal:
+        if "[内部自主心跳触发" in user_text:
             return (
-                f"<inner>触及底线了（{lens}），直接拒掉，不绕弯。</inner>\n"
-                f"<reply>[{lens} | {mode}] 这事我可不干，碰都不能碰。真要聊就回到正事上。</reply>"
+                f"<inner>自主心跳触发（{lens}），想主动冒个泡。</inner>\n"
+                "<reply>突然想到刚才那件事，顺手来问一句你那边怎么样了</reply>"
             )
-        if "protect_emotional_dignity" in top_goal or "clarify_relationship_boundary" in top_goal:
+
+        if "边界与收敛姿态" in stance_line:
             return (
-                f"<inner>被这么呛一句心里真挺不爽的（{lens}），先冷一下。</inner>\n"
-                f"<reply>[{lens} | {mode}] 你冲我发什么火？不想聊就先歇着吧。</reply>"
+                f"<inner>触及底线或情绪边界（{lens}），直接收尾。</inner>\n"
+                f"<reply>[{lens}] 这事我可不干，先这样吧</reply>"
             )
-        if "express_honest_discomfort" in top_goal:
+        if "非解题陪伴姿态" in stance_line:
+            mem_note = "记得之前提过，" if has_memory else ""
             return (
-                f"<inner>现在兴致不高，不想勉强接话。</inner>\n"
-                f"<reply>[{lens} | {mode}] 我这会儿不太想聊，缓会儿再说吧。</reply>"
+                f"<inner>非解题陪伴（{lens}），顺口搭句话。</inner>\n"
+                f"<reply>[{lens}] {mem_note}确实挺折腾人的</reply>"
             )
-        if "deepen_warm_connection" in top_goal or "nurture_mutual_trust" in top_goal:
-            mem_note = "记得你之前也提过这事，" if has_memory else ""
-            return (
-                f"<inner>朋友状态不太好（{lens}），先顺手搭句话别讲大道理。</inner>\n"
-                f"<reply>[{lens} | {mode}] {mem_note}别自己干熬着了，先歇口气吧。</reply>"
-            )
-        if "deliver_structured_actionable_judgment" in top_goal or "facts" in lens:
+        if "协作讨论姿态" in stance_line or "facts" in lens:
             mem_note = "照之前说的，" if has_memory else ""
             return (
-                f"<inner>按事实先抓核心卡点（{lens}），直接说重点。</inner>\n"
-                f"<reply>[{lens} | {mode}] {mem_note}先别急，把卡住的那一块扔过来看看。</reply>"
+                f"<inner>进入协作讨论（{lens}），直接看核心卡点。</inner>\n"
+                f"<reply>[{lens}] {mem_note}先说说具体卡在哪一块</reply>"
             )
 
         return (
-            f"<inner>正常顺口接一句（{lens}）。</inner>\n"
-            f"<reply>[{lens} | {mode} | {tone[:28]}] 收到，接着说就行（“{user_text[:20]}”）。</reply>"
+            f"<inner>平等闲聊（{lens}）。</inner>\n"
+            f"<reply>[{lens}] 收到，接着说就行（“{user_text[:18]}”）</reply>"
         )
 
     @staticmethod
