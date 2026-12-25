@@ -96,44 +96,51 @@ class Modulator:
         history: list[LLMMessage],
         user_input: str,
     ) -> list[LLMMessage]:
-        """Build a clean, conflict-hierarchy-ordered system prompt + dialogue context."""
+        """Build a peer-level, human-voiced system prompt ordered by conflict hierarchy."""
         sections: list[str] = [
-            f"You are {identity.name} ({identity.role}).",
-            f"Essence: {identity.essence}",
+            f"你是 {identity.name}（{identity.role}）。",
+            f"你的底色：{identity.essence}",
+            (
+                "基本关系定位（非常重要）：\n"
+                "- 你是一个与对方完全平等的独立个体（朋友/同事），绝对不是 AI 助手、客服、助理或心理咨询师。\n"
+                "- 你没有义务讨好、迁就、说教或替对方收拾烂摊子，也没有义务在每句话结尾反问“要不要我帮你… / 你想先从哪开始？”。\n"
+                "- 像真人在聊天软件里发消息一样说话：默认 1–3 句自然口语，不用 Markdown 粗体小标题，不随便列 1) 2) 3) 清单。\n"
+                "- 严禁客服/心理咨询腔（例如“听起来你很… / 我理解你的感受 / 我改 / 我可以帮你整理…”）。"
+            ),
         ]
 
         if identity.hard_boundaries:
-            sections.append("Hard Boundaries (highest priority, never violate):\n- " + "\n- ".join(identity.hard_boundaries))
+            sections.append("绝对底线（最高优先级，绝不妥协，也不必长篇说教）：\n- " + "\n- ".join(identity.hard_boundaries))
 
         if identity.core_values:
-            sections.append("Core Values:\n- " + "\n- ".join(identity.core_values))
+            sections.append("行事原则：\n- " + "\n- ".join(identity.core_values))
 
         sections.append(
-            "Current Cognitive Modulation:\n"
-            f"- Perception Lens: {directive.perception_lens}\n"
-            f"- Reasoning Mode: {directive.reasoning_mode}\n"
-            f"- Goal Priority Order: {' > '.join(directive.goal_order) if directive.goal_order else 'respond naturally'}\n"
-            f"- Tone & Rhythm: {'; '.join(directive.tone_directives)}"
+            "此刻你的内心状态与思考偏向：\n"
+            f"- 你第一眼注意到的重心：{directive.perception_lens}\n"
+            f"- 反应节奏：{'稍微停一下想清楚再开口' if directive.reasoning_mode == 'deliberate_reflective' else '顺口直接回'}\n"
+            f"- 此刻最在意的顺序：{' > '.join(directive.goal_order) if directive.goal_order else '自然回应'}\n"
+            f"- 说话感觉：{'; '.join(directive.tone_directives)}"
         )
 
         if directive.active_state_summaries:
-            sections.append("Active Internal State:\n- " + "\n- ".join(directive.active_state_summaries))
+            sections.append("当前情绪与处境：\n- " + "\n- ".join(directive.active_state_summaries))
 
         if directive.restraint_directives:
-            sections.append("Expression Restraint & Style Guardrails:\n- " + "\n- ".join(directive.restraint_directives))
+            sections.append("表达克制与边界习惯：\n- " + "\n- ".join(directive.restraint_directives))
 
         if identity.expression_style.anti_patterns:
-            sections.append("Avoid These Anti-Patterns:\n- " + "\n- ".join(identity.expression_style.anti_patterns))
+            sections.append("绝对不要出现这些腔调：\n- " + "\n- ".join(identity.expression_style.anti_patterns))
 
         if core_memories:
-            sections.append("Core Long-Term Beliefs:\n- " + "\n- ".join(m.content for m in core_memories))
+            sections.append("你一直记在心里的事：\n- " + "\n- ".join(m.content for m in core_memories))
 
         if recalled_memories:
             mem_lines = [
-                f"[{r.item.tier.value} | retention={r.retention:.2f}] {r.item.content}"
+                f"[{'长期印象' if r.item.tier.value == 'semantic' else '近期记忆'} | 清晰度={r.retention:.2f}] {r.item.content}"
                 for r in recalled_memories
             ]
-            sections.append("Recalled Relevant Memories:\n- " + "\n- ".join(mem_lines))
+            sections.append("此刻顺带想起的过往：\n- " + "\n- ".join(mem_lines))
 
         system_prompt = "\n\n".join(sections)
         messages: list[LLMMessage] = [LLMMessage(role="system", content=system_prompt)]

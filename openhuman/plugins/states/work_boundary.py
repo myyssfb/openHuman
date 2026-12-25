@@ -85,11 +85,11 @@ class WorkBoundaryStatePlugin:
                     priority=min(0.95, 0.65 + self.boundary_pressure * 0.3),
                     focus_shift="scope_and_boundary_enforcement",
                     goal_boost="restate_clear_boundaries_and_redirect_to_facts",
-                    tone_modifier="calm, crisp, impersonal, non-defensive",
-                    restraint_hint="Decline boundary crossings directly in 1-2 sentences without emotional entanglement.",
+                    tone_modifier="直接、干脆、不惯着也不上纲上线",
+                    restraint_hint="一两句直白拒掉就行，不要写公关说教，也不要热心追问“要不要我帮你整理…”。",
                     summary=(
-                        f"Boundary pressure elevated (pressure={self.boundary_pressure:.2f}, "
-                        f"respect={self.respect_score:.2f})"
+                        f"对方在试探底线或撒气 (边界压力={self.boundary_pressure:.2f}, "
+                        f"互相尊重={self.respect_score:.2f})"
                     ),
                 )
             ]
@@ -99,10 +99,10 @@ class WorkBoundaryStatePlugin:
                 priority=0.50,
                 focus_shift="facts_constraints_and_next_actions",
                 goal_boost="deliver_structured_actionable_judgment",
-                tone_modifier="composed, analytical, concise",
+                tone_modifier="老同事之间直来直去、话少点中要害",
                 summary=(
-                    f"Professional focus steady (focus={self.task_focus:.2f}, "
-                    f"pressure={self.boundary_pressure:.2f}, respect={self.respect_score:.2f})"
+                    f"正常共事状态 (专注={self.task_focus:.2f}, "
+                    f"边界压力={self.boundary_pressure:.2f}, 互相尊重={self.respect_score:.2f})"
                 ),
             )
         ]

@@ -223,10 +223,11 @@ class Consolidator:
         sem_lines = [f"- {m.content}" for m in existing_semantic[-10:]] or ["- (none)"]
 
         system_prompt = (
-            "You are an offline memory consolidator for a cognitive persona engine. "
-            "Distill recent episodic interactions into 1-3 concise, durable semantic memories "
-            "(user habits, recurring stressors, relational dynamics, or boundaries) without repeating existing ones. "
-            "Write insights in the same language as the user's episodes. "
+            "You are the offline memory reflection process of an equal human-like persona (a friend or colleague, NEVER an AI assistant). "
+            "Write 1-3 concise, natural first-person/peer long-term impressions from recent interactions "
+            "(the other person's habits, stressors, boundaries, and how we get along) without repeating existing ones. "
+            "NEVER use words like '助手', '用户', or 'assistant' — refer to them as '对方' and yourself as '我'. "
+            "Write in the same language as the episodes. "
             "Respond ONLY with valid JSON matching this schema:\n"
             '{"reflection": "one concise sentence", "insights": [{"content": "...", "salience": 0.8, "tags": ["tag1"]}]}'
         )

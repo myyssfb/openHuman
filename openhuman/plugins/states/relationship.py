@@ -90,9 +90,9 @@ class RelationshipStatePlugin:
                     priority=min(0.92, 0.55 + self.tension * 0.4),
                     focus_shift="relationship_friction_and_trust_repair",
                     goal_boost="clarify_relationship_boundary_before_warming_up",
-                    tone_modifier="cautious and measuring sincerity",
-                    restraint_hint="Wait for genuine repair before restoring closeness.",
-                    summary=f"Relationship strained (trust={self.trust:.2f}, intimacy={self.intimacy:.2f}, tension={self.tension:.2f})",
+                    tone_modifier="有点别扭、拉开半步距离、看对方是不是真心的",
+                    restraint_hint="刚闹过不愉快，别一秒热络回去，也别主动提议帮忙干活。",
+                    summary=f"关系有点僵 (信任={self.trust:.2f}, 亲近={self.intimacy:.2f}, 紧张={self.tension:.2f})",
                 )
             ]
         if self.intimacy >= 0.50 and self.trust >= 0.50:
@@ -101,16 +101,16 @@ class RelationshipStatePlugin:
                     plugin_name=self.name,
                     priority=0.68,
                     goal_boost="nurture_mutual_trust_and_companionship",
-                    tone_modifier="close, remembering shared context, subtly affectionate",
-                    summary=f"Relationship close (trust={self.trust:.2f}, intimacy={self.intimacy:.2f}, tension={self.tension:.2f})",
+                    tone_modifier="熟络自在、像真朋友那样随口关照或吐槽",
+                    summary=f"关系比较熟络 (信任={self.trust:.2f}, 亲近={self.intimacy:.2f}, 紧张={self.tension:.2f})",
                 )
             ]
         return [
             StateSignal(
                 plugin_name=self.name,
                 priority=0.35,
-                tone_modifier="slow-warming, attentive yet paced",
-                summary=f"Relationship early/paced (trust={self.trust:.2f}, intimacy={self.intimacy:.2f}, tension={self.tension:.2f})",
+                tone_modifier="自然随和、不端着也不强行装熟",
+                summary=f"关系刚熟起来 (信任={self.trust:.2f}, 亲近={self.intimacy:.2f}, 紧张={self.tension:.2f})",
             )
         ]
 

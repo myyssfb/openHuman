@@ -123,11 +123,19 @@ class DeterministicMockLLM:
         system_text = messages[0].content if messages and messages[0].role == "system" else ""
         user_text = next((m.content for m in reversed(messages) if m.role == "user"), "")
 
-        lens = self._extract_line(system_text, "- Perception Lens:")
-        goal = self._extract_line(system_text, "- Goal Priority Order:")
-        tone = self._extract_line(system_text, "- Tone & Rhythm:")
-        mode = self._extract_line(system_text, "- Reasoning Mode:")
-        has_memory = "Recalled Relevant Memories:" in system_text
+        lens = self._extract_line(system_text, "- 你第一眼注意到的重心：") or self._extract_line(
+            system_text, "- Perception Lens:"
+        )
+        goal = self._extract_line(system_text, "- 此刻最在意的顺序：") or self._extract_line(
+            system_text, "- Goal Priority Order:"
+        )
+        tone = self._extract_line(system_text, "- 说话感觉：") or self._extract_line(
+            system_text, "- Tone & Rhythm:"
+        )
+        mode = self._extract_line(system_text, "- 反应节奏：") or self._extract_line(
+            system_text, "- Reasoning Mode:"
+        )
+        has_memory = ("此刻顺带想起的过往：" in system_text) or ("Recalled Relevant Memories:" in system_text)
         top_goal = goal.split(">")[0].strip() if goal else "respond naturally"
 
         if "defend_hard_boundaries" in top_goal or "restate_clear_boundaries" in top_goal:

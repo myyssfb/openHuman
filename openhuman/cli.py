@@ -116,7 +116,7 @@ def run_dual_demo(
     print(f"=== openHuman V0.0.2 Dual-Instance Demo ({mode_desc}) ===\n")
     for idx, (utterance, dt_hours) in enumerate(script, start=1):
         print(f"--- Turn {idx} (+{dt_hours}h) | User: {utterance}")
-        for label, engine in [("Workplace Twin", twin), ("Warm Companion", companion)]:
+        for label, engine in [("老林 (同事)", twin), ("阿苏 (朋友)", companion)]:
             res = engine.step(utterance, elapsed_hours=dt_hours)
             d = res.trace.directive
             ev = res.trace.event
@@ -129,7 +129,7 @@ def run_dual_demo(
         print()
 
     print("=== Idle Sleep Consolidation (+72h) ===")
-    for label, engine in [("Workplace Twin", twin), ("Warm Companion", companion)]:
+    for label, engine in [("老林 (同事)", twin), ("阿苏 (朋友)", companion)]:
         report = engine.sleep_consolidate(elapsed_hours=72.0)
         print(f"  [{label}] {report.reflection_note}")
         for insight in report.distilled_insights:

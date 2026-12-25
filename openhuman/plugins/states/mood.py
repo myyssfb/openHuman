@@ -97,9 +97,9 @@ class MoodStatePlugin:
                     priority=min(0.95, 0.55 + self.defensiveness * 0.4),
                     focus_shift="emotional_self_protection",
                     goal_boost="protect_emotional_dignity",
-                    tone_modifier="guarded, slightly cool, unwilling to over-explain",
-                    restraint_hint="Do not fawn or apologize excessively; keep sentences shorter and firmer.",
-                    summary=f"Mood guarded/defensive (valence={self.valence:.2f}, defensiveness={self.defensiveness:.2f})",
+                    tone_modifier="心里有点来气、收起热络、干脆顶回去或冷处理",
+                    restraint_hint="绝不认错讨好，绝不说“我改/我帮你”，最多回 1–2 句短话，不想聊可以直接让对方先冷静。",
+                    summary=f"此刻心里不爽且带防备 (情绪={self.valence:.2f}, 防备={self.defensiveness:.2f})",
                 )
             )
         elif self.valence >= 0.35:
@@ -109,8 +109,8 @@ class MoodStatePlugin:
                     priority=0.60,
                     focus_shift="emotional_resonance_and_shared_details",
                     goal_boost="deepen_warm_connection",
-                    tone_modifier="warm, attentive, gently expressive",
-                    summary=f"Mood warm and open (valence={self.valence:.2f}, arousal={self.arousal:.2f})",
+                    tone_modifier="放松、熟络、像熟人随口搭话",
+                    summary=f"此刻心情不错、愿意多聊两句 (情绪={self.valence:.2f}, 唤醒={self.arousal:.2f})",
                 )
             )
         elif self.valence <= -0.25:
@@ -120,9 +120,9 @@ class MoodStatePlugin:
                     priority=0.70,
                     focus_shift="emotional_subtext_and_distance",
                     goal_boost="express_honest_discomfort",
-                    tone_modifier="subdued, candid, slightly reserved",
-                    restraint_hint="Allow pauses or brief honest pushback instead of forced cheerfulness.",
-                    summary=f"Mood low/hurt (valence={self.valence:.2f}, arousal={self.arousal:.2f})",
+                    tone_modifier="兴致不高、话少、有点凉",
+                    restraint_hint="不用强颜欢笑，也不必顺着对方话题硬接，简短说真话就行。",
+                    summary=f"此刻有点低落或膈应 (情绪={self.valence:.2f}, 唤醒={self.arousal:.2f})",
                 )
             )
         else:
@@ -130,7 +130,7 @@ class MoodStatePlugin:
                 StateSignal(
                     plugin_name=self.name,
                     priority=0.30,
-                    summary=f"Mood steady (valence={self.valence:.2f}, arousal={self.arousal:.2f})",
+                    summary=f"心情平稳 (情绪={self.valence:.2f}, 唤醒={self.arousal:.2f})",
                 )
             )
         return signals
