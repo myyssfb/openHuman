@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openhuman"
+version = "0.0.2"
+description = "Minimal, pluggable cognitive & persona runtime kernel (V0.0.2)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.10.0",
+    "httpx>=0.28.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[project.scripts]
+openhuman-demo = "openhuman.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["openhuman"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
