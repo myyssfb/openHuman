@@ -157,3 +157,10 @@ def test_plugin_registry_external_module_loading_and_hot_plug() -> None:
     assert twin.surface.name == "neutral"
     twin.unplug("mood")
     assert "mood" not in twin.state_bus.plugin_names
+
+def test_rapid_interactions_do_not_drain_vitality_to_zero() -> None:
+    plugin = VitalityDrivePlugin(initial_energy=0.2)
+    for _ in range(8):
+        plugin.on_event(InteractionEvent(raw_text="嗯", event_type=EventType.NEUTRAL, intensity=0.1))
+    assert plugin.energy == 0.30
+    assert all(sig.tone_modifier is None for sig in plugin.emit_signals())

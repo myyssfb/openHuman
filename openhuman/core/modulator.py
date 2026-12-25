@@ -40,6 +40,12 @@ def parse_dual_channel(raw: str) -> tuple[str, str]:
     return inner, reply
 
 
+#: Minimum perceived intensity for provocation/boundary_push to force STOP_HERE.
+#: Softer events still update state and get a normal stance; an explicit
+#: ``is_boundary_violation`` always stops regardless of intensity.
+PROVOCATION_STOP_INTENSITY = 0.60
+
+
 class InteractionStance(str, Enum):
     """Domain-neutral behavioral gate: decides whether to engage in problem-solving or simply react/withdraw."""
 
@@ -210,11 +216,13 @@ class Modulator:
         trigger_priority = max(0.50, 0.70 - max(0.0, shift.defense_bias) * 0.4)
         high_friction = any(s.focus_shift in defensive_shifts and s.priority >= trigger_priority for s in signals)
 
-        if (
-            event.is_boundary_violation
-            or event.event_type in (EventType.BOUNDARY_PUSH, EventType.PROVOCATION)
-            or high_friction
-        ):
+        # A noisy perception label must not turn mild criticism/teasing into a hard
+        # STOP_HERE. Explicit boundary violations (is_boundary_violation) still win.
+        hard_hostility = (
+            event.event_type in (EventType.BOUNDARY_PUSH, EventType.PROVOCATION)
+            and event.intensity >= PROVOCATION_STOP_INTENSITY
+        )
+        if event.is_boundary_violation or hard_hostility or high_friction:
             return InteractionStance.STOP_HERE
 
         if event.event_type == EventType.TASK_REQUEST:

@@ -84,12 +84,26 @@ class LLMEventClassifier:
         except Exception:
             return self.fallback.classify(text)
 
+    #: An LLM may use a harsh event label for ordinary criticism, teasing or a
+    #: refusal to explain.  Below this intensity such a label is only kept when
+    #: the model also flagged an explicit boundary violation.
+    MILD_HOSTILITY_INTENSITY = 0.60
+
     def _build_event(self, raw_text: str, data: dict) -> InteractionEvent:
         primary_str = str(data.get("event_type", "neutral")).strip().lower()
         if primary_str not in _VALID_EVENT_TYPES:
             return self.fallback.classify(raw_text)
 
         primary = EventType(primary_str)
+        intensity = _clamp01(data.get("intensity"), 0.5)
+        flagged_violation = bool(data.get("is_boundary_violation", False))
+        if (
+            primary in (EventType.PROVOCATION, EventType.BOUNDARY_PUSH)
+            and intensity < self.MILD_HOSTILITY_INTENSITY
+            and not flagged_violation
+        ):
+            # Mild criticism / reluctance is ordinary input, not a hard attack.
+            primary = EventType.NEUTRAL
         raw_secondary = data.get("secondary_events", [])
         secondary: list[EventType] = []
         if isinstance(raw_secondary, list):
@@ -103,14 +117,14 @@ class LLMEventClassifier:
         raw_topics = data.get("topics", [])
         topics = [str(t).strip() for t in raw_topics if str(t).strip()][:4] if isinstance(raw_topics, list) else []
 
-        is_violation = bool(data.get("is_boundary_violation", False)) or primary == EventType.BOUNDARY_PUSH
+        is_violation = flagged_violation or primary == EventType.BOUNDARY_PUSH
         summary = str(data.get("summary", "")).strip() or raw_text.strip()[:90]
 
         return InteractionEvent(
             raw_text=raw_text,
             event_type=primary,
             secondary_events=secondary,
-            intensity=_clamp01(data.get("intensity"), 0.5),
+            intensity=intensity,
             salience=_clamp01(data.get("salience"), 0.5),
             topics=topics,
             is_boundary_violation=is_violation,
