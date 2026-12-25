@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from openhuman.core.consolidator import ConsolidationReport, Consolidator
-from openhuman.core.events import InteractionEvent
+from openhuman.core.events import AmbientContext, InteractionEvent
 from openhuman.core.identity import Identity
 from openhuman.core.llm import EventClassifier, LLMMessage, LLMProvider
 from openhuman.core.memory import MemoryQueryResult, MemoryStore
@@ -26,6 +26,7 @@ class TurnTrace(BaseModel):
     state_after: dict[str, dict[str, Any]]
     recalled_memories: list[MemoryQueryResult] = Field(default_factory=list)
     directive: ModulationDirective
+    ambient: AmbientContext | None = None
     inner_thought: str = ""
     recorded_memory_id: str | None = None
 
@@ -71,8 +72,19 @@ class OpenHumanEngine:
         self.clock_hour: float = 0.0
         self.turn_count: int = 0
         self.history: list[LLMMessage] = []
+        self.ambient: AmbientContext | None = None
 
-    def step(self, user_input: str, *, elapsed_hours: float = 0.0) -> TurnResult:
+    def set_ambient(self, ambient: AmbientContext | None) -> None:
+        """Set ongoing real-world / harness context (time of day, current activity, recent events)."""
+        self.ambient = ambient
+
+    def step(
+        self,
+        user_input: str,
+        *,
+        elapsed_hours: float = 0.0,
+        ambient: AmbientContext | None = None,
+    ) -> TurnResult:
         """Execute one complete cognitive turn: decay -> perceive -> state -> recall -> modulate -> reply -> record."""
         if elapsed_hours > 0:
             self.clock_hour += elapsed_hours
@@ -80,6 +92,7 @@ class OpenHumanEngine:
 
         self.turn_count += 1
         state_before = self.state_bus.snapshot()
+        active_ambient = ambient if ambient is not None else self.ambient
 
         # 1. Perceive & classify incoming input
         event = self.classifier.classify(user_input)
@@ -114,6 +127,7 @@ class OpenHumanEngine:
             recalled_memories=recalled_memories,
             history=recent_history,
             user_input=user_input,
+            ambient=active_ambient,
         )
 
         # 5. Single LLM generation pass -> split into internal thought & spoken reply
@@ -140,6 +154,7 @@ class OpenHumanEngine:
             state_after=state_after,
             recalled_memories=recalled_memories,
             directive=directive,
+            ambient=active_ambient,
             inner_thought=inner_thought,
             recorded_memory_id=recorded.id if recorded else None,
         )

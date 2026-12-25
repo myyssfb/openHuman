@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from openhuman.config import RuntimeSettings
+from openhuman.core.events import AmbientContext
 from openhuman.core.llm import EventClassifier, LLMProvider
 from openhuman.core.memory import Embedder
 from openhuman.instances import build_engine_from_config
@@ -118,7 +119,7 @@ def run_dual_demo(
         if use_live
         else "Deterministic Mock"
     )
-    print(f"=== openHuman V0.0.3 Dual-Instance Demo ({mode_desc}) ===\n")
+    print(f"=== openHuman V0.0.4 Dual-Instance Demo ({mode_desc}) ===\n")
     for idx, (utterance, dt_hours) in enumerate(script, start=1):
         print(f"--- Turn {idx} (+{dt_hours}h) | User: {utterance}")
         for label, engine in [("老林 (同事)", twin), ("阿苏 (朋友)", companion)]:
@@ -129,8 +130,8 @@ def run_dual_demo(
             print(f"  [{label}] plugins={engine.state_bus.plugin_names} | event={ev.event_type.value}{sec}")
             print(f"    state  : {res.trace.state_after}")
             print(
-                f"    stance : {d.stance.value} | lens={d.perception_lens} | "
-                f"mode={d.reasoning_mode} | recalled={len(res.trace.recalled_memories)}"
+                f"    stance : {d.stance.value} | burst={d.burst_mode.value} | "
+                f"interests={d.interest_matched} | recalled={len(res.trace.recalled_memories)}"
             )
             if res.trace.inner_thought:
                 print(f"    inner  : {res.trace.inner_thought}")
@@ -144,6 +145,106 @@ def run_dual_demo(
         for insight in report.distilled_insights:
             print(f"    * semantic: {insight}")
         print(f"    state_after_decay={engine.state_bus.snapshot()}")
+
+
+def run_everyday_demo(
+    *,
+    use_live: bool = False,
+    model_override: str | None = None,
+    use_embed: bool = True,
+    use_llm_classifier: bool = True,
+    use_llm_consolidate: bool = True,
+) -> None:
+    """Demonstrate all 4 V0.0.4 lived-context capabilities: PersonalLife, AmbientContext, BurstMode, Warmth."""
+    llm, classifier, embedder, consolidation_llm, settings = _build_runtime_components(
+        use_live=use_live,
+        model_override=model_override,
+        use_embed=use_embed,
+        use_llm_classifier=use_llm_classifier,
+        use_llm_consolidate=use_llm_consolidate,
+    )
+    twin = build_engine_from_config(
+        "workplace_twin",
+        llm=llm,
+        classifier=classifier,
+        embedder=embedder,
+        consolidation_llm=consolidation_llm,
+        max_tokens=settings.max_tokens,
+        temperature=settings.temperature,
+    )
+    companion = build_engine_from_config(
+        "warm_companion",
+        llm=llm,
+        classifier=classifier,
+        embedder=embedder,
+        consolidation_llm=consolidation_llm,
+        max_tokens=settings.max_tokens,
+        temperature=settings.temperature,
+    )
+
+    script: list[tuple[str, float, AmbientContext, AmbientContext]] = [
+        (
+            "刚刚在路边看到一只特别肥的橘猫，蹲在便利店门口不肯走。",
+            0.0,
+            AmbientContext(time_of_day="工作日下午 15:30", current_activity="刚开完评审会在工位摸鱼喝冰美式"),
+            AmbientContext(time_of_day="下午 15:30", current_activity="刚泡了杯燕麦拿铁窝在阳台晒太阳", environment="外面出了太阳"),
+        ),
+        (
+            "哎你觉得我周末连着周一请两天假出去玩算了，最近真不想上班。",
+            0.3,
+            AmbientContext(time_of_day="下午 15:50", current_activity="盯着屏幕改一个讨厌的 bug"),
+            AmbientContext(time_of_day="下午 15:50", current_activity="正刷到几张海边民宿的照片"),
+        ),
+        (
+            "算了你肯定不懂，跟你说这些也是白搭。",
+            0.1,
+            AmbientContext(time_of_day="下午 15:56", current_activity="bug 还没复现出来，有点烦"),
+            AmbientContext(time_of_day="下午 15:56", current_activity="本来正聊得开心"),
+        ),
+        (
+            "行吧，刚才说话冲了点，回头请你喝杯咖啡。",
+            3.0,
+            AmbientContext(time_of_day="晚上 19:00", current_activity="刚下班准备去吃晚饭"),
+            AmbientContext(time_of_day="晚上 19:00", current_activity="刚去菜市场买完菜回家做晚饭"),
+        ),
+        (
+            "对了，你平时周末不加班的话都在干嘛啊？",
+            10.0,
+            AmbientContext(time_of_day="次日上午 10:30", current_activity="刚骑完车回家冲完澡"),
+            AmbientContext(time_of_day="次日上午 10:30", current_activity="刚睡醒在厨房煮咖啡"),
+        ),
+        (
+            "下周发工资打算换副降噪耳机，你有推荐吗？",
+            24.0,
+            AmbientContext(time_of_day="次日上午 10:30", current_activity="正闲着逛数码论坛"),
+            AmbientContext(time_of_day="次日上午 10:30", current_activity="正在阳台给绿植浇水"),
+        ),
+    ]
+
+    mode_desc = (
+        f"LIVE LLM={settings.model} | classifier={'LLM' if use_llm_classifier else 'heuristic'} | "
+        f"embed={settings.embed_model or 'lexical-only'}"
+        if use_live
+        else "Deterministic Mock"
+    )
+    print(f"=== openHuman V0.0.4 Everyday Lived-Context Demo ({mode_desc}) ===\n")
+    for idx, (utterance, dt_hours, amb_twin, amb_comp) in enumerate(script, start=1):
+        print(f"--- Turn {idx} (+{dt_hours}h) | 你: {utterance}")
+        for label, engine, amb in [
+            ("老林 (同事)", twin, amb_twin),
+            ("阿苏 (朋友)", companion, amb_comp),
+        ]:
+            res = engine.step(utterance, elapsed_hours=dt_hours, ambient=amb)
+            d = res.trace.directive
+            ev = res.trace.event
+            print(
+                f"  [{label}] stance={d.stance.value} | burst={d.burst_mode.value} "
+                f"| interests={d.interest_matched} | event={ev.event_type.value}"
+            )
+            if res.trace.inner_thought:
+                print(f"    心里想: {res.trace.inner_thought}")
+            print("    发出来:", " / ".join(res.reply.splitlines()))
+        print()
 
 
 def run_chat(
@@ -206,11 +307,12 @@ def run_chat(
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="openhuman", description="openHuman V0.0.3 cognitive runtime CLI")
+    parser = argparse.ArgumentParser(prog="openhuman", description="openHuman V0.0.4 cognitive runtime CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     for name, help_text in [
         ("dual-demo", "Run dual-instance contrast demo with zero kernel changes"),
+        ("everyday-demo", "Run everyday lived-context demo with AmbientContext & asymmetric rhythm"),
         ("chat", "Interactive chat with a configured instance"),
     ]:
         p = sub.add_parser(name, help=help_text)
@@ -233,6 +335,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     if args.cmd == "dual-demo":
         run_dual_demo(**common)
+    elif args.cmd == "everyday-demo":
+        run_everyday_demo(**common)
     elif args.cmd == "chat":
         run_chat(args.instance, db_path=args.db, **common)
 

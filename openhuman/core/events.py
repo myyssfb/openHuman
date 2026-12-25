@@ -31,3 +31,20 @@ class InteractionEvent(BaseModel):
     topics: list[str] = Field(default_factory=list)
     is_boundary_violation: bool = False
     summary: str = ""
+
+
+class AmbientContext(BaseModel):
+    """Live situational & personal-activity context injected per turn or by an external harness."""
+
+    time_of_day: str = ""
+    current_activity: str = ""
+    environment: str = ""
+    recent_self_events: list[str] = Field(default_factory=list)
+
+    def has_content(self) -> bool:
+        return bool(
+            self.time_of_day
+            or self.current_activity
+            or self.environment
+            or self.recent_self_events
+        )
