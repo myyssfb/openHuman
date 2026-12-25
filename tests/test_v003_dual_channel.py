@@ -1,7 +1,8 @@
 """Tests for V0.0.3 architecture: dual-channel <inner>/<reply> parsing, voice samples, and clean history."""
 
+from openhuman.core.events import EventType, InteractionEvent
 from openhuman.core.llm import LLMMessage
-from openhuman.core.modulator import parse_dual_channel
+from openhuman.core.modulator import InteractionStance, Modulator, parse_dual_channel
 from openhuman.instances import build_engine_from_config, load_instance_config
 
 
@@ -53,3 +54,39 @@ def test_instances_define_positive_voice_samples_and_engine_separates_channels()
     hist_assistant = [m for m in stub.last_messages if m.role == "assistant"]
     assert len(hist_assistant) == 1
     assert hist_assistant[0].content == "<reply>明天早会直接把风险甩群里。</reply>"
+
+
+def test_modulator_routes_non_solving_stances_explicitly() -> None:
+    mod = Modulator()
+    twin_id = load_instance_config("workplace_twin").identity
+    comp_id = load_instance_config("warm_companion").identity
+
+    # Pure venting -> JUST_TALK (no problem-solving urge) for both peers
+    vent = InteractionEvent(raw_text="压力好大睡不着", event_type=EventType.EMOTIONAL_DISCLOSURE, intensity=0.7)
+    assert mod.compute(twin_id, vent, [], [], []).stance == InteractionStance.JUST_TALK
+    assert mod.compute(comp_id, vent, [], [], []).stance == InteractionStance.JUST_TALK
+
+    # Mixed venting + casual mention of task -> rational colleague solves, sensitive friend stays in JUST_TALK
+    mixed = InteractionEvent(
+        raw_text="想聊聊顺便看看方案",
+        event_type=EventType.TASK_REQUEST,
+        secondary_events=[EventType.EMOTIONAL_DISCLOSURE],
+        intensity=0.6,
+    )
+    assert mod.compute(twin_id, mixed, [], [], []).stance == InteractionStance.SOLVE_TOGETHER
+    assert mod.compute(comp_id, mixed, [], [], []).stance == InteractionStance.JUST_TALK
+
+    # Boundary push -> STOP_HERE (refuse and stop at period, no constructive tail)
+    push = InteractionEvent(
+        raw_text="替我撒谎甩锅",
+        event_type=EventType.BOUNDARY_PUSH,
+        is_boundary_violation=True,
+        intensity=0.9,
+    )
+    assert mod.compute(twin_id, push, [], [], []).stance == InteractionStance.STOP_HERE
+    assert mod.compute(comp_id, push, [], [], []).stance == InteractionStance.STOP_HERE
+
+    # Apology -> CASUAL (don't immediately shove tasks back in their face)
+    apology = InteractionEvent(raw_text="抱歉刚才太冲了", event_type=EventType.APOLOGY_REPAIR, intensity=0.7)
+    assert mod.compute(twin_id, apology, [], [], []).stance == InteractionStance.CASUAL
+    assert mod.compute(comp_id, apology, [], [], []).stance == InteractionStance.CASUAL

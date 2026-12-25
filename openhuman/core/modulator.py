@@ -3,14 +3,41 @@
 from __future__ import annotations
 
 import re
+from enum import Enum
 
 from pydantic import BaseModel, Field
 
-from openhuman.core.events import InteractionEvent
+from openhuman.core.events import EventType, InteractionEvent
 from openhuman.core.identity import Identity
 from openhuman.core.llm import LLMMessage
 from openhuman.core.memory import MemoryItem, MemoryQueryResult
 from openhuman.core.state_bus import StateSignal
+
+
+class InteractionStance(str, Enum):
+    """Explicit pre-generation stance: decides whether to solve a problem or simply exist/talk."""
+
+    JUST_TALK = "just_talk"
+    STOP_HERE = "stop_here"
+    CASUAL = "casual"
+    SOLVE_TOGETHER = "solve_together"
+
+
+_STANCE_GUIDANCE: dict[InteractionStance, str] = {
+    InteractionStance.JUST_TALK: (
+        "纯搭话/陪吐槽：现在不是解决问题的场合。严禁给建议、严禁出办法（连“去喝口水/早点睡/摊开说”都别给）、"
+        "严禁追问排查细节或催方案；就像熟人一样顺口接个话茬、吐槽一句，或者聊聊你自己的同感/近况。"
+    ),
+    InteractionStance.STOP_HERE: (
+        "亮底线/冷处理：顶回去或拒掉后直接句号收尾。严禁在后面补任何“不过你可以… / 真想解决的话… / 方案发我”之类的建设性尾巴。"
+    ),
+    InteractionStance.CASUAL: (
+        "自然闲聊：顺口接一句当下话题即可，不要主动把话往干活、排期或解决问题上拽，也不必强行反问。"
+    ),
+    InteractionStance.SOLVE_TOGETHER: (
+        "就事论事：对方明确在聊具体事情，按你平时的说话方式直接切入要害，不必客套。"
+    ),
+}
 
 _INNER_RE = re.compile(r"<inner>(.*?)</inner>", re.DOTALL | re.IGNORECASE)
 _REPLY_RE = re.compile(r"<reply>(.*?)</reply>", re.DOTALL | re.IGNORECASE)
@@ -42,6 +69,7 @@ def parse_dual_channel(raw: str) -> tuple[str, str]:
 class ModulationDirective(BaseModel):
     """Auditable cognitive steering plan computed before LLM generation."""
 
+    stance: InteractionStance = InteractionStance.CASUAL
     perception_lens: str
     goal_order: list[str] = Field(default_factory=list)
     reasoning_mode: str = Field(description="'fast_intuitive' or 'deliberate_reflective'")
@@ -99,7 +127,10 @@ class Modulator:
             if sig.restraint_hint and sig.restraint_hint not in restraint_directives:
                 restraint_directives.append(sig.restraint_hint)
 
+        stance = self._route_stance(identity, event, signals)
+
         return ModulationDirective(
+            stance=stance,
             perception_lens=perception_lens,
             goal_order=goal_order,
             reasoning_mode=reasoning_mode,
@@ -109,6 +140,48 @@ class Modulator:
             recalled_memory_ids=[m.item.id for m in recalled_memories] + [c.id for c in core_memories],
             boundary_alert=event.is_boundary_violation,
         )
+
+    @staticmethod
+    def _route_stance(
+        identity: Identity,
+        event: InteractionEvent,
+        signals: list[StateSignal],
+    ) -> InteractionStance:
+        """Explicitly decide whether to disable problem-solving impulses before generating text."""
+        defensive_shifts = {
+            "emotional_self_protection",
+            "scope_and_boundary_enforcement",
+            "relationship_friction_and_trust_repair",
+        }
+        high_friction = any(s.focus_shift in defensive_shifts and s.priority >= 0.70 for s in signals)
+
+        if (
+            event.is_boundary_violation
+            or event.event_type in (EventType.BOUNDARY_PUSH, EventType.PROVOCATION)
+            or high_friction
+        ):
+            return InteractionStance.STOP_HERE
+
+        if event.event_type == EventType.TASK_REQUEST:
+            if (
+                identity.cognitive_bias.emotional_sensitivity >= 0.65
+                and EventType.EMOTIONAL_DISCLOSURE in event.secondary_events
+            ):
+                return InteractionStance.JUST_TALK
+            return InteractionStance.SOLVE_TOGETHER
+
+        if event.event_type == EventType.EMOTIONAL_DISCLOSURE:
+            if (
+                identity.cognitive_bias.emotional_sensitivity < 0.50
+                and EventType.TASK_REQUEST in event.secondary_events
+            ):
+                return InteractionStance.SOLVE_TOGETHER
+            return InteractionStance.JUST_TALK
+
+        if EventType.TASK_REQUEST in event.secondary_events and identity.cognitive_bias.emotional_sensitivity < 0.50:
+            return InteractionStance.SOLVE_TOGETHER
+
+        return InteractionStance.CASUAL
 
     def build_messages(
         self,
@@ -136,7 +209,8 @@ class Modulator:
             sections.append("行事原则：\n- " + "\n- ".join(identity.core_values))
 
         sections.append(
-            "此刻心境与思考方向：\n"
+            "此刻心境与对话姿态（必须遵守）：\n"
+            f"- 本轮姿态：{_STANCE_GUIDANCE[directive.stance]}\n"
             f"- 注意力重心：{directive.perception_lens}\n"
             f"- 思考节奏：{'稍微想清楚再开口' if directive.reasoning_mode == 'deliberate_reflective' else '顺口直接回'}\n"
             f"- 当前优先级：{' > '.join(directive.goal_order) if directive.goal_order else '自然回应'}\n"

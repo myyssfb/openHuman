@@ -128,7 +128,10 @@ def run_dual_demo(
             sec = f"+{[e.value for e in ev.secondary_events]}" if ev.secondary_events else ""
             print(f"  [{label}] plugins={engine.state_bus.plugin_names} | event={ev.event_type.value}{sec}")
             print(f"    state  : {res.trace.state_after}")
-            print(f"    lens   : {d.perception_lens} | mode={d.reasoning_mode} | recalled={len(res.trace.recalled_memories)}")
+            print(
+                f"    stance : {d.stance.value} | lens={d.perception_lens} | "
+                f"mode={d.reasoning_mode} | recalled={len(res.trace.recalled_memories)}"
+            )
             if res.trace.inner_thought:
                 print(f"    inner  : {res.trace.inner_thought}")
             print(f"    reply  : {res.reply}")
@@ -195,8 +198,8 @@ def run_chat(
                 print(f"  [Inner] {res.trace.inner_thought}")
             print(f"{engine.identity.name}> {res.reply}")
             print(
-                f"  [Trace] event={ev.event_type.value}{sec} | recalled={len(res.trace.recalled_memories)} "
-                f"| state={res.trace.state_after}"
+                f"  [Trace] stance={res.trace.directive.stance.value} | event={ev.event_type.value}{sec} "
+                f"| recalled={len(res.trace.recalled_memories)} | state={res.trace.state_after}"
             )
     finally:
         store.close()
