@@ -11,7 +11,7 @@ from openhuman.core.events import InteractionEvent
 from openhuman.core.identity import Identity
 from openhuman.core.llm import EventClassifier, LLMMessage, LLMProvider
 from openhuman.core.memory import MemoryQueryResult, MemoryStore
-from openhuman.core.modulator import ModulationDirective, Modulator
+from openhuman.core.modulator import ModulationDirective, Modulator, parse_dual_channel
 from openhuman.core.state_bus import StateBus
 
 
@@ -26,6 +26,7 @@ class TurnTrace(BaseModel):
     state_after: dict[str, dict[str, Any]]
     recalled_memories: list[MemoryQueryResult] = Field(default_factory=list)
     directive: ModulationDirective
+    inner_thought: str = ""
     recorded_memory_id: str | None = None
 
 
@@ -115,10 +116,11 @@ class OpenHumanEngine:
             user_input=user_input,
         )
 
-        # 5. Single LLM generation pass
-        reply = self.llm.generate(messages, temperature=self.temperature, max_tokens=self.max_tokens)
+        # 5. Single LLM generation pass -> split into internal thought & spoken reply
+        raw_output = self.llm.generate(messages, temperature=self.temperature, max_tokens=self.max_tokens)
+        inner_thought, reply = parse_dual_channel(raw_output)
 
-        # 6. Update short-term dialogue history & record episodic memory
+        # 6. Update short-term dialogue history (spoken reply only) & record episodic memory
         self.history.append(LLMMessage(role="user", content=user_input))
         self.history.append(LLMMessage(role="assistant", content=reply))
         recorded = self.consolidator.record_turn(
@@ -126,6 +128,7 @@ class OpenHumanEngine:
             event=event,
             assistant_reply=reply,
             current_hour=self.clock_hour,
+            inner_thought=inner_thought,
         )
 
         trace = TurnTrace(
@@ -137,6 +140,7 @@ class OpenHumanEngine:
             state_after=state_after,
             recalled_memories=recalled_memories,
             directive=directive,
+            inner_thought=inner_thought,
             recorded_memory_id=recorded.id if recorded else None,
         )
         return TurnResult(reply=reply, trace=trace)

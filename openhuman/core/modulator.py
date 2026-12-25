@@ -1,6 +1,8 @@
-"""Cognitive Modulator: translates Identity + StateBus signals + Memory into a single-pass directive."""
+"""Cognitive Modulator: translates Identity + StateBus + Memory into dual-channel (<inner>/<reply>) prompt."""
 
 from __future__ import annotations
+
+import re
 
 from pydantic import BaseModel, Field
 
@@ -9,6 +11,32 @@ from openhuman.core.identity import Identity
 from openhuman.core.llm import LLMMessage
 from openhuman.core.memory import MemoryItem, MemoryQueryResult
 from openhuman.core.state_bus import StateSignal
+
+_INNER_RE = re.compile(r"<inner>(.*?)</inner>", re.DOTALL | re.IGNORECASE)
+_REPLY_RE = re.compile(r"<reply>(.*?)</reply>", re.DOTALL | re.IGNORECASE)
+_STRAY_TAG_RE = re.compile(r"</?(?:inner|reply)>", re.IGNORECASE)
+
+
+def parse_dual_channel(raw: str) -> tuple[str, str]:
+    """Split raw model output into (inner_thought, spoken_reply) with safe fallback."""
+    text = raw.strip()
+    inner_match = _INNER_RE.search(text)
+    reply_match = _REPLY_RE.search(text)
+
+    inner = inner_match.group(1).strip() if inner_match else ""
+    if reply_match:
+        reply = reply_match.group(1).strip()
+    elif inner_match:
+        # Model emitted <inner>...</inner> followed by untagged spoken reply
+        remainder = text[inner_match.end() :].strip()
+        reply = _STRAY_TAG_RE.sub("", remainder).strip()
+    else:
+        reply = _STRAY_TAG_RE.sub("", text).strip()
+
+    if not reply and inner:
+        # Guard against degenerate output where only <inner> was produced
+        reply = inner
+    return inner, reply
 
 
 class ModulationDirective(BaseModel):
@@ -25,7 +53,7 @@ class ModulationDirective(BaseModel):
 
 
 class Modulator:
-    """Deterministic cognitive modulator — keeps latency to a single LLM generation call."""
+    """Deterministic cognitive modulator driving single-pass <inner>/<reply> generation."""
 
     def compute(
         self,
@@ -35,15 +63,12 @@ class Modulator:
         core_memories: list[MemoryItem],
         recalled_memories: list[MemoryQueryResult],
     ) -> ModulationDirective:
-        # 1. Perception lens: start from identity default, shift if a high-priority state signal overrides
         perception_lens = identity.cognitive_bias.perception_focus
         for sig in signals:
             if sig.focus_shift and sig.priority >= 0.65:
                 perception_lens = sig.focus_shift
                 break
 
-        # 2. Goal ordering: high-priority state goals boost ahead of default goals,
-        #    while boundary alerts always take top slot (conflict hierarchy).
         goal_order: list[str] = []
         if event.is_boundary_violation:
             goal_order.append("defend_hard_boundaries")
@@ -54,7 +79,6 @@ class Modulator:
             if goal not in goal_order:
                 goal_order.append(goal)
 
-        # 3. Fast vs deliberate reasoning mode switch
         top_signal_priority = signals[0].priority if signals else 0.0
         deliberate_pressure = max(
             event.intensity,
@@ -67,8 +91,7 @@ class Modulator:
             else "fast_intuitive"
         )
 
-        # 4. Tone & restraint directives (expressive inertia + live state modifiers)
-        tone_directives = [identity.expression_style.default_tone, f"rhythm: {identity.expression_style.rhythm}"]
+        tone_directives = [identity.expression_style.default_tone, f"节奏：{identity.expression_style.rhythm}"]
         restraint_directives = list(identity.expression_style.restraint_rules)
         for sig in signals:
             if sig.tone_modifier and sig.tone_modifier not in tone_directives:
@@ -96,41 +119,42 @@ class Modulator:
         history: list[LLMMessage],
         user_input: str,
     ) -> list[LLMMessage]:
-        """Build a peer-level, human-voiced system prompt ordered by conflict hierarchy."""
+        """Build a peer-level dual-channel system prompt anchored by positive voice samples."""
         sections: list[str] = [
             f"你是 {identity.name}（{identity.role}）。",
-            f"你的底色：{identity.essence}",
+            f"底色：{identity.essence}",
             (
-                "基本关系定位（非常重要）：\n"
-                "- 你是一个与对方完全平等的独立个体（朋友/同事），绝对不是 AI 助手、客服、助理或心理咨询师。\n"
-                "- 你没有义务讨好、迁就、说教或替对方收拾烂摊子，也没有义务在每句话结尾反问“要不要我帮你… / 你想先从哪开始？”。\n"
-                "- 像真人在聊天软件里发消息一样说话：默认 1–3 句自然口语，不用 Markdown 粗体小标题，不随便列 1) 2) 3) 清单。\n"
-                "- 严禁客服/心理咨询腔（例如“听起来你很… / 我理解你的感受 / 我改 / 我可以帮你整理…”）。"
+                "关系定位：你是与对方完全平等的独立个体（同事或朋友），不是 AI 助手、客服、顾问或心理咨询师。"
+                "你没有义务讨好、总结、复述对方的话或每轮反问引导。"
             ),
         ]
 
         if identity.hard_boundaries:
-            sections.append("绝对底线（最高优先级，绝不妥协，也不必长篇说教）：\n- " + "\n- ".join(identity.hard_boundaries))
+            sections.append("硬底线（绝不妥协）：\n- " + "\n- ".join(identity.hard_boundaries))
 
         if identity.core_values:
             sections.append("行事原则：\n- " + "\n- ".join(identity.core_values))
 
         sections.append(
-            "此刻你的内心状态与思考偏向：\n"
-            f"- 你第一眼注意到的重心：{directive.perception_lens}\n"
-            f"- 反应节奏：{'稍微停一下想清楚再开口' if directive.reasoning_mode == 'deliberate_reflective' else '顺口直接回'}\n"
-            f"- 此刻最在意的顺序：{' > '.join(directive.goal_order) if directive.goal_order else '自然回应'}\n"
-            f"- 说话感觉：{'; '.join(directive.tone_directives)}"
+            "此刻心境与思考方向：\n"
+            f"- 注意力重心：{directive.perception_lens}\n"
+            f"- 思考节奏：{'稍微想清楚再开口' if directive.reasoning_mode == 'deliberate_reflective' else '顺口直接回'}\n"
+            f"- 当前优先级：{' > '.join(directive.goal_order) if directive.goal_order else '自然回应'}\n"
+            f"- 说话状态：{'; '.join(directive.tone_directives)}"
         )
 
         if directive.active_state_summaries:
-            sections.append("当前情绪与处境：\n- " + "\n- ".join(directive.active_state_summaries))
+            sections.append("当前内部状态：\n- " + "\n- ".join(directive.active_state_summaries))
 
         if directive.restraint_directives:
-            sections.append("表达克制与边界习惯：\n- " + "\n- ".join(directive.restraint_directives))
+            sections.append("此刻克制提醒：\n- " + "\n- ".join(directive.restraint_directives))
 
-        if identity.expression_style.anti_patterns:
-            sections.append("绝对不要出现这些腔调：\n- " + "\n- ".join(identity.expression_style.anti_patterns))
+        if identity.expression_style.voice_samples:
+            sample_blocks = [
+                f"- 场景：{s.situation}\n  <inner>{s.inner}</inner>\n  <reply>{s.reply}</reply>"
+                for s in identity.expression_style.voice_samples
+            ]
+            sections.append("你平时真实的反应与说话方式（参考这种节奏和分寸，不要照抄原句）：\n" + "\n".join(sample_blocks))
 
         if core_memories:
             sections.append("你一直记在心里的事：\n- " + "\n- ".join(m.content for m in core_memories))
@@ -142,8 +166,19 @@ class Modulator:
             ]
             sections.append("此刻顺带想起的过往：\n- " + "\n- ".join(mem_lines))
 
+        sections.append(
+            "输出格式（严格遵守，单次输出两段）：\n"
+            "<inner>1-2 句只给自己看的真实念头、判断或情绪吐槽（把分析、确认、腹诽留在这里）</inner>\n"
+            "<reply>真正发到聊天框里的 1-2 句自然口语（直接给你的第一反应，不复述对方刚说过的原话，不写清单，不加粗）</reply>"
+        )
+
         system_prompt = "\n\n".join(sections)
         messages: list[LLMMessage] = [LLMMessage(role="system", content=system_prompt)]
-        messages.extend(history)
+        for msg in history:
+            if msg.role == "assistant":
+                # Keep tag format consistent across multi-turn history so the model won't drop <inner>/<reply>
+                messages.append(LLMMessage(role="assistant", content=f"<reply>{msg.content}</reply>"))
+            else:
+                messages.append(msg)
         messages.append(LLMMessage(role="user", content=user_input))
         return messages

@@ -3,10 +3,10 @@
 from openhuman.core.consolidator import ConsolidationReport, Consolidator
 from openhuman.core.engine import OpenHumanEngine, TurnResult, TurnTrace
 from openhuman.core.events import EventType, InteractionEvent
-from openhuman.core.identity import CognitiveBias, ExpressionStyle, Identity
+from openhuman.core.identity import CognitiveBias, ExpressionStyle, Identity, VoiceSample
 from openhuman.core.llm import EventClassifier, LLMMessage, LLMProvider
 from openhuman.core.memory import Embedder, MemoryItem, MemoryQueryResult, MemoryStore, MemoryTier
-from openhuman.core.modulator import ModulationDirective, Modulator
+from openhuman.core.modulator import ModulationDirective, Modulator, parse_dual_channel
 from openhuman.core.state_bus import StateBus, StatePlugin, StateSignal
 
 __all__ = [
@@ -33,4 +33,6 @@ __all__ = [
     "StateSignal",
     "TurnResult",
     "TurnTrace",
+    "VoiceSample",
+    "parse_dual_channel",
 ]

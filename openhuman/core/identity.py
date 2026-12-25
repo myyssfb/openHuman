@@ -22,18 +22,22 @@ class CognitiveBias(BaseModel):
     conflict_tolerance: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
+class VoiceSample(BaseModel):
+    """Positive expression schema anchor: how this person thinks internally vs what actually leaves their mouth."""
+
+    situation: str
+    inner: str
+    reply: str
+
+
 class ExpressionStyle(BaseModel):
-    """Linguistic inertia, defense mechanisms, and anti-AI-cliche guardrails."""
+    """Linguistic inertia, positive voice samples, and defense mechanisms."""
 
     default_tone: str = Field(default="natural and clear")
     rhythm: str = Field(default="concise")
+    voice_samples: list[VoiceSample] = Field(default_factory=list)
     defense_mechanisms: list[str] = Field(default_factory=list)
-    restraint_rules: list[str] = Field(
-        default_factory=lambda: [
-            "Avoid robotic apologies or generic customer-service empathy.",
-            "Match brevity when emotional distance or boundary pressure is high.",
-        ]
-    )
+    restraint_rules: list[str] = Field(default_factory=list)
     anti_patterns: list[str] = Field(default_factory=list)
 
 

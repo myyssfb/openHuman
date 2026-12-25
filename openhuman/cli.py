@@ -22,11 +22,14 @@ from openhuman.plugins.memory import SQLiteMemoryStore
 def _build_runtime_components(
     *,
     use_live: bool,
+    model_override: str | None = None,
     use_embed: bool = True,
     use_llm_classifier: bool = True,
     use_llm_consolidate: bool = True,
 ) -> tuple[LLMProvider, EventClassifier, Embedder | None, LLMProvider | None, RuntimeSettings]:
     settings = RuntimeSettings.from_env()
+    if model_override:
+        settings = settings.model_copy(update={"model": model_override})
     if not use_live:
         return DeterministicMockLLM(), HeuristicEventClassifier(), None, None, settings
 
@@ -69,12 +72,14 @@ def _build_runtime_components(
 def run_dual_demo(
     *,
     use_live: bool = False,
+    model_override: str | None = None,
     use_embed: bool = True,
     use_llm_classifier: bool = True,
     use_llm_consolidate: bool = True,
 ) -> None:
     llm, classifier, embedder, consolidation_llm, settings = _build_runtime_components(
         use_live=use_live,
+        model_override=model_override,
         use_embed=use_embed,
         use_llm_classifier=use_llm_classifier,
         use_llm_consolidate=use_llm_consolidate,
@@ -113,7 +118,7 @@ def run_dual_demo(
         if use_live
         else "Deterministic Mock"
     )
-    print(f"=== openHuman V0.0.2 Dual-Instance Demo ({mode_desc}) ===\n")
+    print(f"=== openHuman V0.0.3 Dual-Instance Demo ({mode_desc}) ===\n")
     for idx, (utterance, dt_hours) in enumerate(script, start=1):
         print(f"--- Turn {idx} (+{dt_hours}h) | User: {utterance}")
         for label, engine in [("老林 (同事)", twin), ("阿苏 (朋友)", companion)]:
@@ -124,7 +129,8 @@ def run_dual_demo(
             print(f"  [{label}] plugins={engine.state_bus.plugin_names} | event={ev.event_type.value}{sec}")
             print(f"    state  : {res.trace.state_after}")
             print(f"    lens   : {d.perception_lens} | mode={d.reasoning_mode} | recalled={len(res.trace.recalled_memories)}")
-            print(f"    goals  : {' > '.join(d.goal_order[:3])}")
+            if res.trace.inner_thought:
+                print(f"    inner  : {res.trace.inner_thought}")
             print(f"    reply  : {res.reply}")
         print()
 
@@ -141,6 +147,7 @@ def run_chat(
     instance_name: str,
     *,
     use_live: bool = False,
+    model_override: str | None = None,
     use_embed: bool = True,
     use_llm_classifier: bool = True,
     use_llm_consolidate: bool = True,
@@ -148,6 +155,7 @@ def run_chat(
 ) -> None:
     llm, classifier, embedder, consolidation_llm, settings = _build_runtime_components(
         use_live=use_live,
+        model_override=model_override,
         use_embed=use_embed,
         use_llm_classifier=use_llm_classifier,
         use_llm_consolidate=use_llm_consolidate,
@@ -183,6 +191,8 @@ def run_chat(
             res = engine.step(user_text, elapsed_hours=0.2)
             ev = res.trace.event
             sec = f"+{[e.value for e in ev.secondary_events]}" if ev.secondary_events else ""
+            if res.trace.inner_thought:
+                print(f"  [Inner] {res.trace.inner_thought}")
             print(f"{engine.identity.name}> {res.reply}")
             print(
                 f"  [Trace] event={ev.event_type.value}{sec} | recalled={len(res.trace.recalled_memories)} "
@@ -193,7 +203,7 @@ def run_chat(
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="openhuman", description="openHuman V0.0.2 cognitive runtime CLI")
+    parser = argparse.ArgumentParser(prog="openhuman", description="openHuman V0.0.3 cognitive runtime CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     for name, help_text in [
@@ -205,6 +215,7 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("instance", default="workplace_twin", nargs="?")
             p.add_argument("--db", default=":memory:", help="SQLite memory database file path")
         p.add_argument("--live", action="store_true", help="Use OpenAI-compatible API via env / .env")
+        p.add_argument("--model", default=None, help="Override chat model ID for A/B comparison")
         p.add_argument("--no-embed", action="store_true", help="Disable embedding retrieval (lexical only)")
         p.add_argument("--heuristic-classifier", action="store_true", help="Use rule-based event classifier")
         p.add_argument("--no-llm-consolidate", action="store_true", help="Disable LLM offline reflection")
@@ -212,6 +223,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     common = dict(
         use_live=args.live,
+        model_override=args.model,
         use_embed=not args.no_embed,
         use_llm_classifier=not args.heuristic_classifier,
         use_llm_consolidate=not args.no_llm_consolidate,

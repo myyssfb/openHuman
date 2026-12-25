@@ -123,16 +123,16 @@ class DeterministicMockLLM:
         system_text = messages[0].content if messages and messages[0].role == "system" else ""
         user_text = next((m.content for m in reversed(messages) if m.role == "user"), "")
 
-        lens = self._extract_line(system_text, "- 你第一眼注意到的重心：") or self._extract_line(
+        lens = self._extract_line(system_text, "- 注意力重心：") or self._extract_line(
             system_text, "- Perception Lens:"
         )
-        goal = self._extract_line(system_text, "- 此刻最在意的顺序：") or self._extract_line(
+        goal = self._extract_line(system_text, "- 当前优先级：") or self._extract_line(
             system_text, "- Goal Priority Order:"
         )
-        tone = self._extract_line(system_text, "- 说话感觉：") or self._extract_line(
+        tone = self._extract_line(system_text, "- 说话状态：") or self._extract_line(
             system_text, "- Tone & Rhythm:"
         )
-        mode = self._extract_line(system_text, "- 反应节奏：") or self._extract_line(
+        mode = self._extract_line(system_text, "- 思考节奏：") or self._extract_line(
             system_text, "- Reasoning Mode:"
         )
         has_memory = ("此刻顺带想起的过往：" in system_text) or ("Recalled Relevant Memories:" in system_text)
@@ -140,30 +140,36 @@ class DeterministicMockLLM:
 
         if "defend_hard_boundaries" in top_goal or "restate_clear_boundaries" in top_goal:
             return (
-                f"[{lens} | {mode}] 这件事超出了我能接受的边界，不能按这个方式处理。"
-                f"如果你愿意回到具体事实和合规范围内，我们可以继续讨论可执行方案。"
+                f"<inner>触及底线了（{lens}），直接拒掉，不绕弯。</inner>\n"
+                f"<reply>[{lens} | {mode}] 这事我可不干，碰都不能碰。真要聊就回到正事上。</reply>"
             )
         if "protect_emotional_dignity" in top_goal or "clarify_relationship_boundary" in top_goal:
             return (
-                f"[{lens} | {mode}] 你刚才那样说让我有点不舒服，我先不顺着情绪硬聊了。"
-                f"等你愿意好好说话，我们再接着聊刚才的事。"
+                f"<inner>被这么呛一句心里真挺不爽的（{lens}），先冷一下。</inner>\n"
+                f"<reply>[{lens} | {mode}] 你冲我发什么火？不想聊就先歇着吧。</reply>"
             )
         if "express_honest_discomfort" in top_goal:
-            return f"[{lens} | {mode}] 说实话我现在状态有点低落，需要缓一下，不太想敷衍着回你。"
-        if "deepen_warm_connection" in top_goal or "nurture_mutual_trust" in top_goal:
-            mem_note = "我也还记着你之前提过的那些细节，" if has_memory else ""
             return (
-                f"[{lens} | {mode}] {mem_note}听得出你现在挺需要被接住的。"
-                f"先别急着扛，我们把你最在意的那一块慢慢摊开来说——针对“{user_text[:28]}”，你此刻最难受的点是什么？"
+                f"<inner>现在兴致不高，不想勉强接话。</inner>\n"
+                f"<reply>[{lens} | {mode}] 我这会儿不太想聊，缓会儿再说吧。</reply>"
+            )
+        if "deepen_warm_connection" in top_goal or "nurture_mutual_trust" in top_goal:
+            mem_note = "记得你之前也提过这事，" if has_memory else ""
+            return (
+                f"<inner>朋友状态不太好（{lens}），先顺手搭句话别讲大道理。</inner>\n"
+                f"<reply>[{lens} | {mode}] {mem_note}别自己干熬着了，先歇口气吧。</reply>"
             )
         if "deliver_structured_actionable_judgment" in top_goal or "facts" in lens:
-            mem_note = "结合前序记录，" if has_memory else ""
+            mem_note = "照之前说的，" if has_memory else ""
             return (
-                f"[{lens} | {mode}] {mem_note}我先按事实和优先级拆解“{user_text[:28]}”："
-                f"1) 明确目标与约束；2) 排除情绪干扰项；3) 给出最小可验证下一步。"
+                f"<inner>按事实先抓核心卡点（{lens}），直接说重点。</inner>\n"
+                f"<reply>[{lens} | {mode}] {mem_note}先别急，把卡住的那一块扔过来看看。</reply>"
             )
 
-        return f"[{lens} | {mode} | {tone[:32]}] 收到你的表达（“{user_text[:28]}”），我会顺着当前节奏继续回应。"
+        return (
+            f"<inner>正常顺口接一句（{lens}）。</inner>\n"
+            f"<reply>[{lens} | {mode} | {tone[:28]}] 收到，接着说就行（“{user_text[:20]}”）。</reply>"
+        )
 
     @staticmethod
     def _extract_line(text: str, prefix: str) -> str:

@@ -72,13 +72,16 @@ class Consolidator:
         event: InteractionEvent,
         assistant_reply: str,
         current_hour: float,
+        *,
+        inner_thought: str = "",
     ) -> MemoryItem | None:
         """Record salient turn events as episodic memory (hot path, zero LLM calls)."""
         if event.salience < self.min_salience_to_record:
             return None
 
         summary = event.summary or event.raw_text[:120]
-        content = f"[{event.event_type.value}] User: {summary} | Reply stance: {assistant_reply[:80]}"
+        inner_part = f" | 我当时想: {inner_thought[:80]}" if inner_thought else ""
+        content = f"[{event.event_type.value}] 对方: {summary}{inner_part} | 我回: {assistant_reply[:80]}"
         all_tags = [event.event_type.value, *(e.value for e in event.secondary_events), *event.topics]
         item = MemoryItem(
             id=f"ep_{uuid.uuid4().hex[:10]}",
@@ -94,6 +97,7 @@ class Consolidator:
                 "event_type": event.event_type.value,
                 "secondary_events": [e.value for e in event.secondary_events],
                 "intensity": event.intensity,
+                "inner_thought": inner_thought[:160],
             },
         )
         return self.store.add(item)
