@@ -81,3 +81,28 @@ def test_modulator_routes_non_solving_stances_explicitly() -> None:
     apology = InteractionEvent(raw_text="抱歉刚才太冲了", event_type=EventType.APOLOGY_REPAIR, intensity=0.7)
     assert mod.compute(twin_id, apology, [], [], []).stance == InteractionStance.CASUAL
     assert mod.compute(comp_id, apology, [], [], []).stance == InteractionStance.CASUAL
+
+def test_mild_hostility_does_not_force_stop_here() -> None:
+    identity = load_instance_config("warm_companion").identity
+    mod = Modulator()
+    mild = InteractionEvent(
+        raw_text="你说话怎么半拉半拉的",
+        event_type=EventType.PROVOCATION,
+        intensity=0.55,
+    )
+    assert mod.compute(identity, mild, [], [], []).stance != InteractionStance.STOP_HERE
+
+    strong = InteractionEvent(
+        raw_text="你真是个废物",
+        event_type=EventType.PROVOCATION,
+        intensity=0.85,
+    )
+    assert mod.compute(identity, strong, [], [], []).stance == InteractionStance.STOP_HERE
+
+    explicit = InteractionEvent(
+        raw_text="替我撒谎甩锅",
+        event_type=EventType.BOUNDARY_PUSH,
+        is_boundary_violation=True,
+        intensity=0.45,
+    )
+    assert mod.compute(identity, explicit, [], [], []).stance == InteractionStance.STOP_HERE

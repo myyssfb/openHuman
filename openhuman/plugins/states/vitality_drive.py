@@ -28,6 +28,7 @@ class VitalityDrivePlugin:
         curiosity_growth_per_hour: float = 0.06,
         energy_recovery_per_hour: float = 0.05,
         max_step_delta: float = 0.35,
+        energy_floor_after_event: float = 0.30,
     ) -> None:
         self.energy = initial_energy          # [0.0, 1.0]
         self.social_urge = initial_social_urge # [0.0, 1.0]
@@ -36,6 +37,11 @@ class VitalityDrivePlugin:
         self.curiosity_growth_per_hour = curiosity_growth_per_hour
         self.energy_recovery_per_hour = energy_recovery_per_hour
         self.max_step_delta = max_step_delta
+        # Rapid back-to-back messages can otherwise drain energy to zero forever
+        # (recovery is per real idle hour), making the persona repeatedly "too
+        # tired to talk". A small floor leaves natural tiredness at low energy
+        # while preventing a chat-length death spiral.
+        self.energy_floor_after_event = _clamp(float(energy_floor_after_event), 0.0, 1.0)
         self.idle_hours: float = 0.0
 
     def tick(self, elapsed_hours: float) -> None:
@@ -73,6 +79,7 @@ class VitalityDrivePlugin:
         self.energy = _clamp(self.energy + _clamp(de, -self.max_step_delta, self.max_step_delta), 0.0, 1.0)
         self.social_urge = _clamp(self.social_urge + _clamp(ds, -self.max_step_delta, self.max_step_delta), 0.0, 1.0)
         self.curiosity = _clamp(self.curiosity + _clamp(dc, -self.max_step_delta, self.max_step_delta), 0.0, 1.0)
+        self.energy = max(self.energy, self.energy_floor_after_event)
         return {
             "energy": round(self.energy - old_e, 4),
             "social_urge": round(self.social_urge - old_s, 4),
