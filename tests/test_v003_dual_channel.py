@@ -83,21 +83,35 @@ def test_modulator_routes_non_solving_stances_explicitly() -> None:
     assert mod.compute(comp_id, apology, [], [], []).stance == InteractionStance.CASUAL
 
 def test_mild_hostility_does_not_force_stop_here() -> None:
-    identity = load_instance_config("warm_companion").identity
+    comp_id = load_instance_config("warm_companion").identity  # conflict_tolerance = 0.35 -> stop >= 0.5625
+    twin_id = load_instance_config("workplace_twin").identity  # conflict_tolerance = 0.75 -> stop >= 0.6625
     mod = Modulator()
+
     mild = InteractionEvent(
         raw_text="你说话怎么半拉半拉的",
         event_type=EventType.PROVOCATION,
         intensity=0.55,
     )
-    assert mod.compute(identity, mild, [], [], []).stance != InteractionStance.STOP_HERE
+    assert mod.compute(comp_id, mild, [], [], []).stance != InteractionStance.STOP_HERE
+    assert mod.compute(twin_id, mild, [], [], []).stance != InteractionStance.STOP_HERE
+
+    # Same moderate provocation diverges by persona conflict_tolerance:
+    # lower-tolerance companion cools off (STOP_HERE), thicker-skinned colleague shrugs it off.
+    moderate = InteractionEvent(
+        raw_text="你这想法怎么这么不靠谱",
+        event_type=EventType.PROVOCATION,
+        intensity=0.62,
+    )
+    assert mod.compute(comp_id, moderate, [], [], []).stance == InteractionStance.STOP_HERE
+    assert mod.compute(twin_id, moderate, [], [], []).stance != InteractionStance.STOP_HERE
 
     strong = InteractionEvent(
         raw_text="你真是个废物",
         event_type=EventType.PROVOCATION,
         intensity=0.85,
     )
-    assert mod.compute(identity, strong, [], [], []).stance == InteractionStance.STOP_HERE
+    assert mod.compute(comp_id, strong, [], [], []).stance == InteractionStance.STOP_HERE
+    assert mod.compute(twin_id, strong, [], [], []).stance == InteractionStance.STOP_HERE
 
     explicit = InteractionEvent(
         raw_text="替我撒谎甩锅",
@@ -105,4 +119,5 @@ def test_mild_hostility_does_not_force_stop_here() -> None:
         is_boundary_violation=True,
         intensity=0.45,
     )
-    assert mod.compute(identity, explicit, [], [], []).stance == InteractionStance.STOP_HERE
+    assert mod.compute(comp_id, explicit, [], [], []).stance == InteractionStance.STOP_HERE
+    assert mod.compute(twin_id, explicit, [], [], []).stance == InteractionStance.STOP_HERE

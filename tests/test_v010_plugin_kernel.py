@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from openhuman.core.engine import PulseAction
 from openhuman.core.events import AmbientContext, EventType, InteractionEvent
 from openhuman.core.llm import LLMMessage
@@ -159,8 +161,23 @@ def test_plugin_registry_external_module_loading_and_hot_plug() -> None:
     assert "mood" not in twin.state_bus.plugin_names
 
 def test_rapid_interactions_do_not_drain_vitality_to_zero() -> None:
-    plugin = VitalityDrivePlugin(initial_energy=0.2)
-    for _ in range(8):
+    plugin = VitalityDrivePlugin(initial_energy=0.50)
+    for _ in range(10):
         plugin.on_event(InteractionEvent(raw_text="嗯", event_type=EventType.NEUTRAL, intensity=0.1))
     assert plugin.energy == 0.30
     assert all(sig.tone_modifier is None for sig in plugin.emit_signals())
+
+    # Already-low energy (e.g. after autonomous initiate or restore) must NOT be recharged by draining events.
+    low_plugin = VitalityDrivePlugin(initial_energy=0.20)
+    neutral_delta = low_plugin.on_event(InteractionEvent(raw_text="嗯", event_type=EventType.NEUTRAL, intensity=0.1))
+    assert low_plugin.energy == 0.20
+    assert neutral_delta["energy"] == 0.0
+
+    prov_delta = low_plugin.on_event(InteractionEvent(raw_text="烦死了", event_type=EventType.PROVOCATION, intensity=0.8))
+    assert low_plugin.energy == 0.20
+    assert prov_delta["energy"] == 0.0
+
+    # Positive affirmation still adds its normal small boost.
+    aff_delta = low_plugin.on_event(InteractionEvent(raw_text="谢谢你", event_type=EventType.AFFIRMATION, intensity=0.6))
+    assert low_plugin.energy == pytest.approx(0.24)
+    assert aff_delta["energy"] == 0.04

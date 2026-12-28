@@ -40,9 +40,11 @@ def parse_dual_channel(raw: str) -> tuple[str, str]:
     return inner, reply
 
 
-#: Minimum perceived intensity for provocation/boundary_push to force STOP_HERE.
-#: Softer events still update state and get a normal stance; an explicit
-#: ``is_boundary_violation`` always stops regardless of intensity.
+#: Baseline perceived intensity for provocation/boundary_push to force STOP_HERE
+#: at neutral conflict_tolerance (0.50). Actual per-persona threshold is modulated
+#: by ``identity.cognitive_bias.conflict_tolerance``; softer events still update
+#: state and get a normal stance, while an explicit ``is_boundary_violation``
+#: always stops regardless of intensity.
 PROVOCATION_STOP_INTENSITY = 0.60
 
 
@@ -201,6 +203,14 @@ class Modulator:
         )
 
     @staticmethod
+    def _hostility_stop_threshold(identity: Identity) -> float:
+        """Compute persona-specific STOP_HERE intensity threshold from conflict_tolerance."""
+        # conflict_tolerance in [0.0, 1.0] shifts baseline 0.60 across [0.475, 0.725]:
+        # low-tolerance personas cool off earlier; high-tolerance personas shrug off blunt jabs.
+        offset = (identity.cognitive_bias.conflict_tolerance - 0.5) * 0.25
+        return max(0.45, min(0.80, PROVOCATION_STOP_INTENSITY + offset))
+
+    @staticmethod
     def _route_stance(
         identity: Identity,
         event: InteractionEvent,
@@ -218,9 +228,10 @@ class Modulator:
 
         # A noisy perception label must not turn mild criticism/teasing into a hard
         # STOP_HERE. Explicit boundary violations (is_boundary_violation) still win.
+        stop_threshold = Modulator._hostility_stop_threshold(identity)
         hard_hostility = (
             event.event_type in (EventType.BOUNDARY_PUSH, EventType.PROVOCATION)
-            and event.intensity >= PROVOCATION_STOP_INTENSITY
+            and event.intensity >= stop_threshold
         )
         if event.is_boundary_violation or hard_hostility or high_friction:
             return InteractionStance.STOP_HERE

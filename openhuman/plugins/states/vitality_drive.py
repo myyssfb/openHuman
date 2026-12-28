@@ -38,9 +38,11 @@ class VitalityDrivePlugin:
         self.energy_recovery_per_hour = energy_recovery_per_hour
         self.max_step_delta = max_step_delta
         # Rapid back-to-back messages can otherwise drain energy to zero forever
-        # (recovery is per real idle hour), making the persona repeatedly "too
-        # tired to talk". A small floor leaves natural tiredness at low energy
-        # while preventing a chat-length death spiral.
+        # (recovery is per real idle hour), locking the persona into the <= 0.25
+        # low-energy signal ("too tired to talk"). Keep a post-event drain floor
+        # above 0.25 by default so ordinary chat stays responsive, while never
+        # recharging an already-low energy state (e.g. after autonomous initiate
+        # or a restored low-energy snapshot).
         self.energy_floor_after_event = _clamp(float(energy_floor_after_event), 0.0, 1.0)
         self.idle_hours: float = 0.0
 
@@ -79,7 +81,9 @@ class VitalityDrivePlugin:
         self.energy = _clamp(self.energy + _clamp(de, -self.max_step_delta, self.max_step_delta), 0.0, 1.0)
         self.social_urge = _clamp(self.social_urge + _clamp(ds, -self.max_step_delta, self.max_step_delta), 0.0, 1.0)
         self.curiosity = _clamp(self.curiosity + _clamp(dc, -self.max_step_delta, self.max_step_delta), 0.0, 1.0)
-        self.energy = max(self.energy, self.energy_floor_after_event)
+        if de < 0:
+            # Cap downward drain at the floor, without recharging an already-low energy state.
+            self.energy = max(self.energy, min(old_e, self.energy_floor_after_event))
         return {
             "energy": round(self.energy - old_e, 4),
             "social_urge": round(self.social_urge - old_s, 4),

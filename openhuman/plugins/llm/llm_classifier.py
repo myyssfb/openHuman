@@ -26,7 +26,10 @@ _CLASSIFIER_SYSTEM_PROMPT = (
     '  "summary": concise one-sentence summary in the message language\n'
     "}\n"
     "Distinguish multi-intent messages cleanly (e.g. thanks + asking for a technical plan -> "
-    'event_type="task_request", secondary_events=["affirmation"] or vice versa).'
+    'event_type="task_request", secondary_events=["affirmation"] or vice versa). '
+    "Do NOT label ordinary complaints, mild teasing, or reluctance to explain as boundary_push or provocation "
+    "(use neutral or emotional_disclosure instead); reserve boundary_push for pressuring the persona to cross "
+    "rules/values/personal boundaries and provocation for direct hostility or insults."
 )
 
 
@@ -85,9 +88,16 @@ class LLMEventClassifier:
             return self.fallback.classify(text)
 
     #: An LLM may use a harsh event label for ordinary criticism, teasing or a
-    #: refusal to explain.  Below this intensity such a label is only kept when
-    #: the model also flagged an explicit boundary violation.
-    MILD_HOSTILITY_INTENSITY = 0.60
+    #: refusal to explain. Below this intensity such a label is treated as noise
+    #: and downgraded to neutral (unless explicitly flagged as a boundary violation).
+    #: Values in [MILD_HOSTILITY_INTENSITY, Modulator threshold) stay intact so
+    #: state plugins can register mild friction without forcing STOP_HERE.
+    MILD_HOSTILITY_INTENSITY = 0.45
+
+    #: Only promote an unflagged boundary_push to is_boundary_violation=True when
+    #: perceived intensity is clearly high; softer pushes let Modulator decide
+    #: using the persona's conflict_tolerance.
+    HARD_BOUNDARY_PUSH_INTENSITY = 0.65
 
     def _build_event(self, raw_text: str, data: dict) -> InteractionEvent:
         primary_str = str(data.get("event_type", "neutral")).strip().lower()
@@ -97,11 +107,8 @@ class LLMEventClassifier:
         primary = EventType(primary_str)
         intensity = _clamp01(data.get("intensity"), 0.5)
         flagged_violation = bool(data.get("is_boundary_violation", False))
-        if (
-            primary in (EventType.PROVOCATION, EventType.BOUNDARY_PUSH)
-            and intensity < self.MILD_HOSTILITY_INTENSITY
-            and not flagged_violation
-        ):
+        suppress_mild_hostility = intensity < self.MILD_HOSTILITY_INTENSITY and not flagged_violation
+        if suppress_mild_hostility and primary in (EventType.PROVOCATION, EventType.BOUNDARY_PUSH):
             # Mild criticism / reluctance is ordinary input, not a hard attack.
             primary = EventType.NEUTRAL
         raw_secondary = data.get("secondary_events", [])
@@ -109,15 +116,22 @@ class LLMEventClassifier:
         if isinstance(raw_secondary, list):
             for item in raw_secondary:
                 s = str(item).strip().lower()
-                if s in _VALID_EVENT_TYPES and EventType(s) != primary and EventType(s) not in secondary:
-                    secondary.append(EventType(s))
+                if s not in _VALID_EVENT_TYPES:
+                    continue
+                sec_type = EventType(s)
+                if suppress_mild_hostility and sec_type in (EventType.PROVOCATION, EventType.BOUNDARY_PUSH):
+                    continue
+                if sec_type != primary and sec_type not in secondary:
+                    secondary.append(sec_type)
                 if len(secondary) >= 2:
                     break
 
         raw_topics = data.get("topics", [])
         topics = [str(t).strip() for t in raw_topics if str(t).strip()][:4] if isinstance(raw_topics, list) else []
 
-        is_violation = flagged_violation or primary == EventType.BOUNDARY_PUSH
+        is_violation = flagged_violation or (
+            primary == EventType.BOUNDARY_PUSH and intensity >= self.HARD_BOUNDARY_PUSH_INTENSITY
+        )
         summary = str(data.get("summary", "")).strip() or raw_text.strip()[:90]
 
         return InteractionEvent(
