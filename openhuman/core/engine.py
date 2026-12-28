@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from openhuman.core.consolidator import ConsolidationReport, Consolidator
-from openhuman.core.events import AmbientContext, InteractionEvent
+from openhuman.core.events import AmbientContext, EventType, InteractionEvent
 from openhuman.core.identity import Identity
 from openhuman.core.llm import EventClassifier, LLMMessage, LLMProvider
 from openhuman.core.memory import MemoryQueryResult, MemoryStore, MemoryTier
@@ -58,6 +58,7 @@ class PulseResult(BaseModel):
     drive: DriveImpulse | None = None
     inner_thought: str = ""
     content: str = ""
+    prompt: str = ""
     consolidation: ConsolidationReport | None = None
     state_after: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
@@ -109,6 +110,7 @@ class OpenHumanEngine:
         self.history: list[LLMMessage] = []
         self.ambient: AmbientContext | None = None
         self._last_consolidation_hour: float = 0.0
+        self._last_event: InteractionEvent | None = None
 
     # --- Runtime hot-plugging (DSH-style plugin ergonomics) ---
 
@@ -151,6 +153,7 @@ class OpenHumanEngine:
 
         # 1. Perceive & classify incoming input
         event = self.classifier.classify(user_input)
+        self._last_event = event
 
         # 2. Update pluggable state bus deterministically
         state_deltas = self.state_bus.apply_event(event)
@@ -224,6 +227,164 @@ class OpenHumanEngine:
         )
         return TurnResult(reply=reply, trace=trace)
 
+    # --- Loop 1B: Sidecar mode (for external real-time voice / game / multimodal hosts) ---
+
+    def observe(
+        self,
+        user_input: str,
+        assistant_reply: str = "",
+        *,
+        elapsed_hours: float = 0.0,
+        ambient: AmbientContext | None = None,
+        inner_thought: str = "",
+    ) -> TurnTrace:
+        """Ingest an externally generated interaction turn without invoking the generation LLM.
+
+        Designed for real-time voice / multimodal / game hosts where an external hot-path model
+        speaks directly while openHuman runs as an asynchronous endogenous mind sidecar.
+        """
+        if elapsed_hours > 0:
+            self.clock_hour += elapsed_hours
+            self.state_bus.tick(elapsed_hours)
+
+        self.turn_count += 1
+        state_before = self.state_bus.snapshot()
+        active_ambient = ambient if ambient is not None else self.ambient
+
+        event = self.classifier.classify(user_input)
+        self._last_event = event
+
+        state_deltas = self.state_bus.apply_event(event)
+        state_after = self.state_bus.snapshot()
+        signals = self.state_bus.collect_signals()
+
+        core_memories = self.memory_store.get_core(self.identity.id)
+        recalled_memories = self.memory_store.search(
+            self.identity.id,
+            user_input,
+            self.clock_hour,
+            limit=self.memory_top_k,
+        )
+        memory_shift: CognitiveShift = self.memory_bias.compute_shift(event, core_memories, recalled_memories)
+        interest_matched = self.surface.evaluate_interest(event)
+        directive = self.modulator.compute(
+            identity=self.identity,
+            event=event,
+            signals=signals,
+            core_memories=core_memories,
+            recalled_memories=recalled_memories,
+            memory_shift=memory_shift,
+            interest_matched=interest_matched,
+        )
+
+        cleaned_user = user_input.strip()
+        cleaned_reply = assistant_reply.strip()
+        if cleaned_user:
+            self.history.append(LLMMessage(role="user", content=cleaned_user))
+        if cleaned_reply:
+            self.history.append(LLMMessage(role="assistant", content=cleaned_reply))
+
+        recorded = self.consolidator.record_turn(
+            instance_id=self.identity.id,
+            event=event,
+            assistant_reply=cleaned_reply,
+            current_hour=self.clock_hour,
+            inner_thought=inner_thought,
+        )
+
+        if self.auto_persist:
+            self.save()
+
+        return TurnTrace(
+            turn_index=self.turn_count,
+            clock_hour=self.clock_hour,
+            event=event,
+            state_before=state_before,
+            state_deltas=state_deltas,
+            state_after=state_after,
+            recalled_memories=recalled_memories,
+            directive=directive,
+            ambient=active_ambient,
+            inner_thought=inner_thought,
+            recorded_memory_id=recorded.id if recorded else None,
+        )
+
+    def render_system_context(
+        self,
+        *,
+        query: str = "",
+        ambient: AmbientContext | None = None,
+        include_output_contract: bool = False,
+    ) -> str:
+        """Render current cognitive state, memories, and mounted surface as a live system prompt.
+
+        External hosts (e.g., Qwen-Omni-Realtime, OpenAI Realtime, game engines) can push this
+        string into session instructions on startup and after each observe() / pulse() update.
+        """
+        active_ambient = ambient if ambient is not None else self.ambient
+        signals = self.state_bus.collect_signals()
+        core_memories = self.memory_store.get_core(self.identity.id)
+
+        effective_query = query.strip()
+        if not effective_query:
+            for msg in reversed(self.history):
+                if msg.role == "user" and msg.content.strip():
+                    effective_query = msg.content.strip()
+                    break
+
+        recalled_memories: list[MemoryQueryResult]
+        if effective_query:
+            recalled_memories = self.memory_store.search(
+                self.identity.id,
+                effective_query,
+                self.clock_hour,
+                limit=self.memory_top_k,
+            )
+        else:
+            semantic_tail = self.memory_store.list_by_tier(self.identity.id, MemoryTier.SEMANTIC)[-self.memory_top_k :]
+            recalled_memories = [
+                MemoryQueryResult(item=m, score=m.salience, retention=1.0, relevance=0.5)
+                for m in semantic_tail
+            ]
+
+        active_event = (
+            self._last_event
+            if (self._last_event is not None and not query.strip())
+            else InteractionEvent(
+                event_type=EventType.NEUTRAL,
+                raw_text=effective_query,
+                intensity=0.2,
+                salience=0.2,
+            )
+        )
+        memory_shift: CognitiveShift = self.memory_bias.compute_shift(active_event, core_memories, recalled_memories)
+        interest_matched = self.surface.evaluate_interest(active_event)
+        directive = self.modulator.compute(
+            identity=self.identity,
+            event=active_event,
+            signals=signals,
+            core_memories=core_memories,
+            recalled_memories=recalled_memories,
+            memory_shift=memory_shift,
+            interest_matched=interest_matched,
+        )
+
+        direct_hint = (
+            None
+            if include_output_contract
+            else "输出要求：直接自然表达对外回复，不要输出或念出任何 <inner>、<reply> 标签或内心旁白标记。"
+        )
+        return self.modulator.build_system_prompt(
+            self.identity,
+            directive,
+            core_memories,
+            recalled_memories,
+            surface=self.surface,
+            ambient=active_ambient,
+            include_output_contract=include_output_contract,
+            direct_output_hint=direct_hint,
+        )
+
     # --- Loop 2: Endogenous autonomous heartbeat ---
 
     def pulse(
@@ -231,11 +392,18 @@ class OpenHumanEngine:
         elapsed_hours: float = 1.0,
         *,
         ambient: AmbientContext | None = None,
+        generate: bool = True,
     ) -> PulseResult:
-        """Advance internal clock without user input; decide SILENT, REFLECT, or INITIATE autonomously."""
+        """Advance internal clock without user input; decide SILENT, REFLECT, or INITIATE autonomously.
+
+        Set ``generate=False`` in Sidecar mode so an external real-time voice/agent host can speak
+        the initiation cue (``result.prompt``) directly without invoking a separate text LLM.
+        """
         if elapsed_hours > 0:
             self.clock_hour += elapsed_hours
             self.state_bus.tick(elapsed_hours)
+            if elapsed_hours >= 0.5:
+                self._last_event = None
 
         active_ambient = ambient if ambient is not None else self.ambient
         drives = self.state_bus.collect_drives()
@@ -292,6 +460,18 @@ class OpenHumanEngine:
                 f"原因：{top_drive.reason}。{open_loop_hint}"
                 "现在没人对你说话，请你基于自己的内在驱力和当前状态，自然地主动发出一条消息或行动念头。"
             )
+            if not generate:
+                self.state_bus.notify_autonomous_action("initiate", top_drive)
+                if self.auto_persist:
+                    self.save()
+                return PulseResult(
+                    action=PulseAction.INITIATE,
+                    clock_hour=self.clock_hour,
+                    reason=top_drive.reason,
+                    drive=top_drive,
+                    prompt=auto_prompt,
+                    state_after=self.state_bus.snapshot(),
+                )
             recent_history = self.history[-self.history_window :] if self.history_window > 0 else []
             messages = self.modulator.build_messages(
                 identity=self.identity,
@@ -319,6 +499,7 @@ class OpenHumanEngine:
                 drive=top_drive,
                 inner_thought=inner_thought,
                 content=content,
+                prompt=auto_prompt,
                 state_after=self.state_bus.snapshot(),
             )
 

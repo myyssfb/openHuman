@@ -276,20 +276,19 @@ class Modulator:
             return EngagementLevel.LOW
         return EngagementLevel.MEDIUM
 
-    def build_messages(
+    def build_system_prompt(
         self,
         identity: Identity,
         directive: ModulationDirective,
         core_memories: list[MemoryItem],
         recalled_memories: list[MemoryQueryResult],
-        history: list[LLMMessage],
-        user_input: str,
         *,
         surface: SurfacePlugin,
         ambient: AmbientContext | None = None,
-        autonomous_prompt: str | None = None,
-    ) -> list[LLMMessage]:
-        """Assemble clean cognitive kernel sections + pluggable SurfacePlugin rendering."""
+        include_output_contract: bool = True,
+        direct_output_hint: str | None = None,
+    ) -> str:
+        """Assemble clean cognitive kernel sections + pluggable SurfacePlugin rendering into a system prompt."""
         sections: list[str] = [
             f"你是 {identity.name}（{identity.role}）。",
             f"核心底色：{identity.essence}",
@@ -350,9 +349,36 @@ class Modulator:
             ]
             sections.append("召回的相关记忆：\n- " + "\n- ".join(mem_lines))
 
-        sections.append(surface.output_contract(directive))
+        if include_output_contract:
+            sections.append(surface.output_contract(directive))
+        elif direct_output_hint:
+            sections.append(direct_output_hint)
 
-        system_prompt = "\n\n".join(sections)
+        return "\n\n".join(sections)
+
+    def build_messages(
+        self,
+        identity: Identity,
+        directive: ModulationDirective,
+        core_memories: list[MemoryItem],
+        recalled_memories: list[MemoryQueryResult],
+        history: list[LLMMessage],
+        user_input: str,
+        *,
+        surface: SurfacePlugin,
+        ambient: AmbientContext | None = None,
+        autonomous_prompt: str | None = None,
+    ) -> list[LLMMessage]:
+        """Assemble clean cognitive kernel sections + pluggable SurfacePlugin rendering."""
+        system_prompt = self.build_system_prompt(
+            identity,
+            directive,
+            core_memories,
+            recalled_memories,
+            surface=surface,
+            ambient=ambient,
+            include_output_contract=True,
+        )
         messages: list[LLMMessage] = [LLMMessage(role="system", content=system_prompt)]
         for msg in history:
             if msg.role == "assistant":

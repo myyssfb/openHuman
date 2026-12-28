@@ -21,6 +21,7 @@
    - **`SILENT`**：驱力未达阈值，保持安静发呆（零 LLM 调用）；
    - **`REFLECT`**：精力偏低或静置足够久，触发离线睡眠记忆整理与沉淀；
    - **`INITIATE`**：好奇心或连接欲攒够了，主动产生一段内部思考并开口/触发动作。
+3. **旁路心智模式（Sidecar：`observe()` + `render_system_context()`）**：当外部宿主采用低延迟实时语音模型（如 Qwen-Omni-Realtime、GPT Realtime、Gemini Live）或游戏引擎直出回复时，`openHuman` 不挡在热路径前，而是异步接收双边转写更新心情/关系/记忆，并实时渲染最新心智上下文热注入外部会话；`pulse(generate=False)` 也可直接吐出主动开口提示给外部发声端。
 
 ```mermaid
 flowchart TB
@@ -49,7 +50,7 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | **1. 状态与驱力插件**<br>`StatePlugin` | **内分泌与心情表** | 管此刻的情绪、亲近度、边界压力、精力、无聊感与好奇心；会随事件波动、随时间自然平复；没人理它时，攒起来的驱力会推动它自主开口或休整。 | `mood`、`relationship`、`work_boundary`、`vitality_drive` |
 | **2. 记忆调制插件**<br>`MemoryBiasPlugin` | **“一朝被蛇咬”的心态滤镜** | 不只是把旧聊天记录翻出来看，而是把过往经历折算成当下的心态偏移（例如近期反复冲突会自动拉高防备与审慎度，信任积累会带来缓冲，未闭合线索会持续被记挂）。 | `default_memory_bias` |
-| **3. 表达与媒介插件**<br>`SurfacePlugin` | **不同场合的嘴** | 彻底把“怎么说话”从内核剥离出去。同一个内心判断，插 `neutral` 就是清爽中立的表达；插 `im_bubble` 就自动带上个人生活档案、口癖与微信/飞书式忽长忽短的气泡节奏；以后换邮件或发帖只需再插新媒介。 | `neutral`（中立默认）、`im_bubble`（IM 短气泡 + 生活档案 + 样例） |
+| **3. 表达与媒介插件**<br>`SurfacePlugin` | **不同场合的嘴** | 彻底把“怎么说话”从内核剥离出去。同一个内心判断，插 `neutral` 就是清爽中立的表达；插 `im_bubble` 就自动带上个人生活档案、口癖与微信/飞书式忽长忽短的气泡节奏；插 `voice` 就是适配实时语音通话的短句口语与打断规则。 | `neutral`（中立默认）、`im_bubble`（IM 短气泡）、`voice`（实时口语，零音频依赖） |
 | **4. 记忆与存档插件**<br>`MemoryStore` | **海马体 + 存档盘** | 管三层记忆（常驻信念 / 近期经历 / 长期印象）的语义检索与遗忘曲线，并把当前情绪、关系、时钟、近期对话全部存盘——进程重启后 100% 续接，不会一睁眼失忆。 | `SQLiteMemoryStore`（本地单文件，零外部库） |
 | **5. 外部插件加载器**<br>`PluginRegistry` | **USB 扩展插槽** | 让你在自己的外部项目（如桌面“养鱼”框架）里写的新插件也能即插即用：不用改 `openHuman` 源码，在配置里写 `"你的包.模块:插件类"` 或代码里调 `engine.use(...)` 就能挂载。 | `PluginRegistry` + `engine.use()` / `unplug()` |
 
@@ -89,7 +90,7 @@ git clone https://github.com/myyssfb/openHuman.git
 cd openHuman
 
 uv sync --extra dev
-uv run pytest -v                              # 运行全部 23 项单元测试
+uv run pytest -v                              # 运行全部 29 项单元测试
 uv run openhuman-demo pulse-demo              # 零 Key 验证自主心跳闭环
 uv run python scripts/demo_dual_instance.py   # 零 Key 验证双实例分化
 ```
