@@ -229,3 +229,46 @@ def test_runtime_settings_respects_env_override(tmp_path: Path, monkeypatch) -> 
     assert settings.api_key == "from_file"
     assert settings.model == "override-model"
     assert settings.max_tokens == 2048
+
+def test_llm_classifier_does_not_promote_mild_hostility_to_boundary_violation() -> None:
+    mild_json = json.dumps({
+        "event_type": "boundary_push",
+        "secondary_events": ["fact_statement", "provocation"],
+        "intensity": 0.35,
+        "salience": 0.2,
+        "topics": ["拒绝解释"],
+        "is_boundary_violation": False,
+        "summary": "用户表示问题太复杂，不愿解释。",
+    })
+    ev = LLMEventClassifier(_StubLLM(mild_json)).classify("这个问题太复杂了，不跟你解释，表达很困难")
+    assert ev.event_type == EventType.NEUTRAL
+    assert ev.secondary_events == [EventType.FACT_STATEMENT]
+    assert ev.is_boundary_violation is False
+
+    # Transition-band unflagged hostility keeps its label for soft state updates
+    # without being forcibly promoted to is_boundary_violation=True.
+    moderate_json = json.dumps({
+        "event_type": "boundary_push",
+        "secondary_events": [],
+        "intensity": 0.52,
+        "salience": 0.4,
+        "topics": ["催促"],
+        "is_boundary_violation": False,
+        "summary": "用户语气偏硬地催促给出结论。",
+    })
+    ev_mid = LLMEventClassifier(_StubLLM(moderate_json)).classify("别绕弯子了直接给结论")
+    assert ev_mid.event_type == EventType.BOUNDARY_PUSH
+    assert ev_mid.is_boundary_violation is False
+
+    strong_json = json.dumps({
+        "event_type": "boundary_push",
+        "secondary_events": [],
+        "intensity": 0.8,
+        "salience": 0.6,
+        "topics": ["撒谎"],
+        "is_boundary_violation": False,
+        "summary": "用户坚持要求替他撒谎。",
+    })
+    ev2 = LLMEventClassifier(_StubLLM(strong_json)).classify("替我撒谎甩锅")
+    assert ev2.event_type == EventType.BOUNDARY_PUSH
+    assert ev2.is_boundary_violation is True
