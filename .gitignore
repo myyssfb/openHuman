@@ -16,8 +16,10 @@ data/
 .env
 .env.local
 
-# Research clones (kept locally for reference, excluded from main repo)
+# Research clones & local theory PRD (kept locally, excluded from public repo)
 research/
+docs/THEORY_PRD.md
+docs/theory/
 
 # IDE
 .vscode/
