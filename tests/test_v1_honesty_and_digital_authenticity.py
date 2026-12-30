@@ -113,9 +113,10 @@ def test_v1_sidecar_observe_render_and_clean_surfaces_zero_llm_calls() -> None:
     assert trace.turn_index == 1
     assert trace.directive.stance.value == "autonomy_boundary"
 
-    # Sidecar pulse(generate=False) works without invoking generation LLM
+    # Sidecar pulse(generate=False) works without invoking generation LLM when an uncooled patch is present
     agent = build_engine_from_config("autonomous_agent", llm=_BoomLLM())
     agent.observe("记录一条关于主动推理与学习进度的数字笔记。", "记下了。", entity_id="contact_x")
-    pr = agent.pulse(elapsed_hours=18.0, generate=False)
+    agent.patch_tracker.register_patch("patch_active_inference", label="主动推理笔记", initial_scent=0.82)
+    pr = agent.pulse(elapsed_hours=12.0, generate=False, execute_affordance=False)
     assert pr.action in (AutonomousIntent.EXPLORE, AutonomousIntent.CONTACT)
     assert pr.prompt != ""

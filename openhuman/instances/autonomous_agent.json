@@ -34,12 +34,7 @@
     },
     {
       "name": "vitality_drive",
-      "params": {
-        "initial_curiosity": 0.35,
-        "initial_peer_urge": 0.20,
-        "curiosity_growth_per_hour": 0.09,
-        "peer_growth_per_hour": 0.07
-      }
+      "params": {}
     }
   ],
   "surface": {

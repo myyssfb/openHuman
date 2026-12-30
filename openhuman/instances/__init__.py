@@ -9,6 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from openhuman.core.affordance import AffordancePlugin
 from openhuman.core.appraisal import EventAppraiser
 from openhuman.core.brainstem import MetabolicLimits
 from openhuman.core.engine import OpenHumanEngine
@@ -19,6 +20,7 @@ from openhuman.core.memory_bias import MemoryBiasPlugin
 from openhuman.core.plugins import PluginRegistry
 from openhuman.core.state_bus import StateBus, StatePlugin
 from openhuman.core.surface import SurfacePlugin
+from openhuman.plugins.affordances import AFFORDANCE_PLUGIN_REGISTRY
 from openhuman.plugins.bias import BIAS_PLUGIN_REGISTRY
 from openhuman.plugins.llm import DeterministicMockLLM, HeuristicAppraiser
 from openhuman.plugins.memory import SQLiteMemoryStore
@@ -46,6 +48,7 @@ class InstanceConfig(BaseModel):
     )
     surface: PluginSpec = Field(default_factory=lambda: PluginSpec(name="neutral"))
     memory_bias: PluginSpec = Field(default_factory=lambda: PluginSpec(name="default_memory_bias"))
+    affordances: list[PluginSpec] = Field(default_factory=list)
     seed_core_memories: list[str] = Field(default_factory=list)
     max_tokens: int = 1024
     temperature: float = 0.7
@@ -75,6 +78,7 @@ def build_engine_from_config(
     consolidation_llm: LLMProvider | None = None,
     metabolic_limits: MetabolicLimits | None = None,
     authorized_write_affordances: set[str] | None = None,
+    affordances: list[AffordancePlugin] | None = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
     auto_persist: bool = False,
@@ -82,15 +86,21 @@ def build_engine_from_config(
     detect_suspension_gap: bool = False,
     extra_plugin_registry: dict[str, type] | None = None,
 ) -> OpenHumanEngine:
-    """Build a complete V0.2 OpenHumanEngine purely from config without changing kernel code."""
+    """Build a complete V0.3 OpenHumanEngine purely from config without changing kernel code."""
     cfg = load_instance_config(name_or_path)
     state_registry = PluginRegistry({**STATE_PLUGIN_REGISTRY, **(extra_plugin_registry or {})})
     surface_registry = PluginRegistry({**SURFACE_PLUGIN_REGISTRY, **(extra_plugin_registry or {})})
     bias_registry = PluginRegistry({**BIAS_PLUGIN_REGISTRY, **(extra_plugin_registry or {})})
+    affordance_registry = PluginRegistry({**AFFORDANCE_PLUGIN_REGISTRY, **(extra_plugin_registry or {})})
 
     mounted_plugins: list[StatePlugin] = [
         state_registry.instantiate(spec.name, spec.params) for spec in cfg.state_plugins
     ]
+    mounted_affordances: list[AffordancePlugin] = [
+        affordance_registry.instantiate(spec.name, spec.params) for spec in cfg.affordances
+    ]
+    if affordances:
+        mounted_affordances.extend(affordances)
     resolved_surface: SurfacePlugin = surface or surface_registry.instantiate(cfg.surface.name, cfg.surface.params)
     resolved_bias: MemoryBiasPlugin = memory_bias or bias_registry.instantiate(
         cfg.memory_bias.name, cfg.memory_bias.params
@@ -124,6 +134,7 @@ def build_engine_from_config(
         consolidation_llm=consolidation_llm,
         metabolic_limits=metabolic_limits,
         authorized_write_affordances=authorized_write_affordances,
+        affordances=mounted_affordances,
         max_tokens=max_tokens if max_tokens is not None else cfg.max_tokens,
         temperature=temperature if temperature is not None else cfg.temperature,
         auto_persist=auto_persist,

@@ -119,22 +119,40 @@ class HeuristicAppraiser:
         meta = event.metadata or {}
         if meta.get("outcome_status") == "failure" or meta.get("setback"):
             return CognitiveAppraisal(
-                relevance=float(meta.get("relevance", 0.72)),
-                congruence=float(meta.get("congruence", -0.62)),
+                relevance=round(_clamp(float(meta.get("relevance", 0.72)), 0.0, 1.0), 4),
+                congruence=round(_clamp(float(meta.get("congruence", -0.62)), -1.0, 1.0), 4),
                 autonomy_threat=0.0,
-                learning_progress=float(meta.get("learning_progress", 0.15)),
-                salience=0.68,
+                learning_progress=round(_clamp(float(meta.get("learning_progress", 0.15)), -1.0, 1.0), 4),
+                salience=round(_clamp(float(meta.get("salience", 0.68)), 0.0, 1.0), 4),
                 topics=topics,
                 summary=text[:90] or "非人际探索受挫",
                 raw_text=text,
                 is_non_interpersonal=True,
             )
-        if meta.get("outcome_status") == "noise" or (text and _NOISE_RE.search(text) and len(text) >= 6):
+        if meta.get("outcome_status") == "success" and non_interpersonal:
+            lp_val = round(_clamp(float(meta.get("learning_progress", 0.45)), -1.0, 1.0), 4)
+            cong_val = round(_clamp(float(meta.get("congruence", 0.55 if lp_val >= 0 else -0.15)), -1.0, 1.0), 4)
+            rel_val = round(_clamp(float(meta.get("relevance", 0.72)), 0.0, 1.0), 4)
+            sal_val = round(_clamp(float(meta.get("salience", 0.68 if lp_val >= 0.2 else 0.35)), 0.0, 1.0), 4)
+            return CognitiveAppraisal(
+                relevance=rel_val,
+                congruence=cong_val,
+                autonomy_threat=0.0,
+                learning_progress=lp_val,
+                salience=sal_val,
+                topics=topics,
+                summary=text[:90] or "非人际自主行动完成",
+                raw_text=text,
+                is_non_interpersonal=True,
+            )
+        if meta.get("outcome_status") == "noise" or meta.get("is_noise") or (
+            text and _NOISE_RE.search(text) and len(text) >= 6
+        ):
             return CognitiveAppraisal(
                 relevance=0.12,
                 congruence=-0.05,
                 autonomy_threat=0.0,
-                learning_progress=-0.65,
+                learning_progress=round(_clamp(float(meta.get("learning_progress", -0.65)), -1.0, 1.0), 4),
                 salience=0.10,
                 topics=topics,
                 summary=text[:90],

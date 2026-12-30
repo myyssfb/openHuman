@@ -1,7 +1,8 @@
-"""Pluggable Layer 4 State & Drive Bus — Theory PRD V1.1 §2, §4 & §6."""
+"""Pluggable Layer 4 State & Drive Bus + Ambivalence Tension — Theory PRD V1.2.1 §2, §3.2, §4 & §6."""
 
 from __future__ import annotations
 
+import inspect
 from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
@@ -31,10 +32,70 @@ class DriveImpulse(BaseModel):
         description="e.g. 'allostasis_rest', 'epistemic_curiosity', 'open_loop_tension', 'creative_expression', 'peer_connection'"
     )
     urgency: float = Field(default=0.0, ge=0.0, le=1.0)
-    action_hint: str = Field(default="silent", description="'consolidate', 'explore', 'continue_loop', 'create', 'contact', or 'silent'")
+    action_hint: str = Field(
+        default="silent",
+        description="'consolidate', 'explore', 'continue_loop', 'create', 'contact', or 'silent'",
+    )
     reason: str
     topic_hint: str = ""
     target_entity_id: str | None = None
+    patch_id: str | None = None
+    commitment_id: str | None = None
+
+
+class AmbivalenceState(BaseModel):
+    """Quantified bidirectional drive conflict (Cacioppo & Berntson; Theory PRD V1.2.1 §3.2.3).
+
+    Activated when top drive u1 >= theta_act, competing distinct-intent drive u2 >= 0.75 * u1,
+    and (u1 - u2) <= 0.15 -> intensity = round(1 - (u1 - u2) / 0.15, 4).
+    """
+
+    primary: str
+    primary_action: str
+    competing: str
+    competing_action: str
+    primary_urgency: float = Field(ge=0.0, le=1.0)
+    competing_urgency: float = Field(ge=0.0, le=1.0)
+    intensity: float = Field(ge=0.0, le=1.0)
+    summary: str = ""
+
+
+def detect_ambivalence(drives: list[DriveImpulse], threshold: float) -> AmbivalenceState | None:
+    """Detect competing drive ambivalence per exact PRD V1.2.1 §3.2.3 formula."""
+    if len(drives) < 2:
+        return None
+    ordered = sorted(drives, key=lambda d: d.urgency, reverse=True)
+    primary = ordered[0]
+    u1 = primary.urgency
+    if u1 < threshold:
+        return None
+
+    competing: DriveImpulse | None = None
+    for cand in ordered[1:]:
+        if cand.action_hint != primary.action_hint and cand.urgency > 0.0:
+            competing = cand
+            break
+    if competing is None:
+        return None
+
+    u2 = competing.urgency
+    gap = u1 - u2
+    if u2 >= 0.75 * u1 and gap <= 0.15 + 1e-9:
+        intensity = round(max(0.0, min(1.0, 1.0 - max(0.0, gap) / 0.15)), 4)
+        return AmbivalenceState(
+            primary=primary.drive_type,
+            primary_action=primary.action_hint,
+            competing=competing.drive_type,
+            competing_action=competing.action_hint,
+            primary_urgency=round(u1, 4),
+            competing_urgency=round(u2, 4),
+            intensity=intensity,
+            summary=(
+                f"驱力拉扯：{primary.drive_type}({u1:.2f}→{primary.action_hint}) "
+                f"vs {competing.drive_type}({u2:.2f}→{competing.action_hint}) [张力={intensity:.2f}]"
+            ),
+        )
+    return None
 
 
 @runtime_checkable
@@ -173,12 +234,23 @@ class StateBus:
         *,
         milieu: NeuromodulatoryField | None = None,
         active_entities: list[str] | None = None,
+        drive_context: dict[str, Any] | None = None,
     ) -> list[DriveImpulse]:
         drives: list[DriveImpulse] = []
         for plugin in self._plugins.values():
             emit_fn = getattr(plugin, "emit_drives", None)
             if callable(emit_fn):
-                drives.extend(emit_fn(milieu=milieu, active_entities=active_entities))
+                sig = inspect.signature(emit_fn)
+                if "drive_context" in sig.parameters:
+                    drives.extend(
+                        emit_fn(
+                            milieu=milieu,
+                            active_entities=active_entities,
+                            drive_context=drive_context,
+                        )
+                    )
+                else:
+                    drives.extend(emit_fn(milieu=milieu, active_entities=active_entities))
         drives.sort(key=lambda d: d.urgency, reverse=True)
         return drives
 

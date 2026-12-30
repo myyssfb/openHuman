@@ -47,8 +47,10 @@ def test_v6_1_hard_metabolic_ceiling_enforces_zero_overage_and_hibernation() -> 
 
     # Pulse under capped budget must stay SILENT with 0 LLM calls
     vit = engine.state_bus.get("vitality_drive")
-    vit.curiosity_drive = 0.95  # type: ignore[attr-defined]
-    pr = engine.pulse(elapsed_hours=0.1, generate=True)
+    assert vit is not None
+    engine.patch_tracker.register_patch("patch_cap", label="代谢测试斑块", initial_scent=0.95)
+    vit.lived_idle_explore_hours = 16.0  # type: ignore[attr-defined]
+    pr = engine.pulse(elapsed_hours=0.1, generate=True, execute_affordance=False)
     assert pr.action == AutonomousIntent.SILENT
     assert pr.metabolic_capped is True
     assert llm.calls == 3

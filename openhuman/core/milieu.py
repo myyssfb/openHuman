@@ -157,11 +157,15 @@ class NeuromodulatoryField(BaseModel):
 
     # --- Global lubrication helpers consumed by Layers 2, 4, 5 ---
 
-    def dynamic_action_threshold(self, base_threshold: float = 0.65) -> float:
-        """Lower cognitive_energy or higher stress_load raises action threshold (stronger silence bias)."""
+    def energy_gate(self) -> float:
+        """Exact PRD V1.2.1 §3.2.3 energy modulation factor for outward drives: 0.40 + 0.60 * energy."""
+        return round(0.40 + 0.60 * self.cognitive_energy, 4)
+
+    def dynamic_action_threshold(self, base_threshold: float = 0.55) -> float:
+        """Lower cognitive_energy or higher stress_load raises action threshold (stronger silence bias; §3.2.3)."""
         energy_penalty = max(0.0, 0.55 - self.cognitive_energy) * 0.30
         stress_penalty = self.stress_load * 0.22
-        return _clamp(base_threshold + energy_penalty + stress_penalty, 0.45, 0.95)
+        return _clamp(base_threshold + energy_penalty + stress_penalty, 0.45, 0.90)
 
     def defense_gain(self) -> float:
         """High stress or low energy slightly sharpens autonomy threat sensitivity."""

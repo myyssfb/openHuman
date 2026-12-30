@@ -178,12 +178,14 @@ def test_v3_slovic_trust_asymmetry_entity_isolation_and_geometric_disclosure() -
     g_rel = guarded.state_bus.get("relational_graph")
     g_vit = guarded.state_bus.get("vitality_drive")
     assert isinstance(g_rel, RelationalGraphPlugin) and g_vit is not None
-    g_rel.get_or_create("contact_a").tension = 0.55
-    g_vit.peer_urge = 0.95  # type: ignore[attr-defined]
-    g_vit.curiosity_drive = 0.10  # type: ignore[attr-defined]
+    node_g = g_rel.get_or_create("contact_a")
+    node_g.trust = 0.72
+    node_g.resonance = 0.65
+    node_g.tension = 0.55
+    g_vit.shareable_salience = 0.90  # type: ignore[attr-defined]
     pr = guarded.pulse(elapsed_hours=0.2, generate=True)
     assert pr.action == AutonomousIntent.SILENT
-    assert "抑制主动联系" in pr.reason
+    assert "抑制" in pr.reason
 
 
 def test_v3_clarification_with_residual_threat_reduces_both_reactance_and_tension() -> None:

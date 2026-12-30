@@ -148,6 +148,11 @@ class MetabolicBudget:
         self._external_req_hours.append(now_hour)
         return True, ""
 
+    def has_contact_quota(self, now_hour: float) -> bool:
+        """Read-only check whether daily CONTACT quota still has room without consuming it."""
+        self._contact_hours = self._prune(self._contact_hours, now_hour, 24.0)
+        return len(self._contact_hours) < self.limits.max_contacts_per_day
+
     def try_consume_contact(self, now_hour: float) -> tuple[bool, str]:
         self._contact_hours = self._prune(self._contact_hours, now_hour, 24.0)
         d_count = len(self._contact_hours)

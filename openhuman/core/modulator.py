@@ -25,7 +25,7 @@ from openhuman.core.llm import LLMMessage
 from openhuman.core.memory import MemoryItem, MemoryQueryResult
 from openhuman.core.memory_bias import CognitiveShift
 from openhuman.core.milieu import NeuromodulatoryField
-from openhuman.core.state_bus import DriveImpulse, StateSignal
+from openhuman.core.state_bus import AmbivalenceState, DriveImpulse, StateSignal
 from openhuman.core.surface import SurfacePlugin
 from openhuman.plugins.states.relational_graph import DisclosureTier, RelationalNode
 
@@ -121,6 +121,7 @@ class ModulationDirective(BaseModel):
     active_state_summaries: list[str] = Field(default_factory=list)
     recalled_memory_ids: list[str] = Field(default_factory=list)
     boundary_alert: bool = False
+    ambivalence: AmbivalenceState | None = None
 
 
 class Modulator:
@@ -216,9 +217,16 @@ class Modulator:
         core_memories: list[MemoryItem],
         recalled_memories: list[MemoryQueryResult],
         memory_shift: CognitiveShift | None = None,
+        ambivalence: AmbivalenceState | None = None,
     ) -> ModulationDirective:
         _ = (identity, milieu)
         shift = memory_shift or CognitiveShift()
+        restraint_hints = list(dict.fromkeys(s.restraint_hint for s in signals if s.restraint_hint))
+        if ambivalence is not None:
+            restraint_hints.append(
+                f"当前存在真实内在驱力拉扯（{ambivalence.primary} vs {ambivalence.competing}，强度={ambivalence.intensity:.2f}），"
+                "表达可自然流露犹豫与权衡，不必强装绝对笃定。"
+            )
         return ModulationDirective(
             stance=InteractionStance.AUTONOMOUS_INITIATE,
             engagement=EngagementLevel.HIGH if drive.urgency >= 0.80 else EngagementLevel.MEDIUM,
@@ -229,10 +237,11 @@ class Modulator:
             prelinguistic_silent=False,
             memory_shift=shift,
             tone_modifiers=list(dict.fromkeys(s.tone_modifier for s in signals if s.tone_modifier)),
-            restraint_hints=list(dict.fromkeys(s.restraint_hint for s in signals if s.restraint_hint)),
+            restraint_hints=restraint_hints,
             active_state_summaries=[s.summary for s in signals],
             recalled_memory_ids=[m.item.id for m in recalled_memories] + [c.id for c in core_memories],
             boundary_alert=False,
+            ambivalence=ambivalence,
         )
 
     @staticmethod
@@ -354,6 +363,10 @@ class Modulator:
             cog_lines.append(f"- 状态偏向：{'; '.join(directive.tone_modifiers)}")
         if directive.memory_shift.summary:
             cog_lines.append(f"- 亲历记忆带来的心理偏移：{directive.memory_shift.summary}")
+        if directive.ambivalence is not None:
+            cog_lines.append(
+                f"- 内在矛盾张力（Ambivalence）：{directive.ambivalence.summary}（保留真实拉扯与克制，不强装单一笃定）"
+            )
         sections.append("当前认知调制状态：\n" + "\n".join(cog_lines))
 
         if directive.active_state_summaries:
