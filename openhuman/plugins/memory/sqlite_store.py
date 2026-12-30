@@ -1,4 +1,4 @@
-"""Zero-dependency SQLite MemoryStore with optional hybrid semantic embedding + half-life decay."""
+"""SQLiteMemoryStore: zero-external-service tiered memory + provenance + Physics Law 4 audit_logs."""
 
 from __future__ import annotations
 
@@ -9,56 +9,55 @@ import re
 import sqlite3
 from pathlib import Path
 
+from openhuman.core.brainstem import AuditRecord
 from openhuman.core.memory import Embedder, MemoryItem, MemoryQueryResult, MemoryTier
 
 logger = logging.getLogger(__name__)
-
-_ASCII_WORD_RE = re.compile(r"[a-z0-9_]+")
-_CJK_SEQ_RE = re.compile(r"[\u4e00-\u9fff]+")
+_WORD_RE = re.compile(r"[a-zA-Z0-9_]+|[\u4e00-\u9fff]")
 
 
 def _tokenize(text: str) -> set[str]:
-    """Hybrid tokenizer supporting English words and Chinese character bigrams/unigrams."""
-    lowered = text.lower()
-    tokens: set[str] = set(_ASCII_WORD_RE.findall(lowered))
-    for seq in _CJK_SEQ_RE.findall(lowered):
-        if len(seq) == 1:
-            tokens.add(seq)
+    raw_tokens = _WORD_RE.findall(text.lower())
+    tokens: set[str] = set()
+    cjk_buffer: list[str] = []
+    for tok in raw_tokens:
+        if len(tok) == 1 and "\u4e00" <= tok <= "\u9fff":
+            cjk_buffer.append(tok)
+            tokens.add(tok)
         else:
-            for i in range(len(seq) - 1):
-                tokens.add(seq[i : i + 2])
-            for ch in seq:
-                tokens.add(ch)
+            if len(cjk_buffer) >= 2:
+                tokens.update(cjk_buffer[i] + cjk_buffer[i + 1] for i in range(len(cjk_buffer) - 1))
+            cjk_buffer.clear()
+            tokens.add(tok)
+    if len(cjk_buffer) >= 2:
+        tokens.update(cjk_buffer[i] + cjk_buffer[i + 1] for i in range(len(cjk_buffer) - 1))
     return tokens
 
 
-def _cosine_similarity(a: list[float], b: list[float]) -> float:
-    if not a or len(a) != len(b):
+def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = math.sqrt(sum(x * x for x in a))
-    norm_b = math.sqrt(sum(y * y for y in b))
+    dot = sum(a * b for a, b in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(a * a for a in vec_a))
+    norm_b = math.sqrt(sum(b * b for b in vec_b))
     if norm_a <= 1e-12 or norm_b <= 1e-12:
         return 0.0
-    # Clamp negative cosine to 0 for relevance scoring
     return max(0.0, min(1.0, dot / (norm_a * norm_b)))
 
 
 class SQLiteMemoryStore:
-    """Local, zero-telemetry SQLite memory backend with optional pluggable Embedder."""
+    """Zero-dependency SQLite tiered memory store + runtime snapshots + local audit_logs (Physics Law 4)."""
 
     def __init__(
         self,
         db_path: str | Path = ":memory:",
         *,
         embedder: Embedder | None = None,
-        semantic_weight: float = 0.65,
+        semantic_weight: float = 0.75,
     ) -> None:
         self.db_path = str(db_path)
         self.embedder = embedder
         self.semantic_weight = max(0.0, min(1.0, semantic_weight))
-        if self.db_path != ":memory:":
-            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
@@ -77,18 +76,31 @@ class SQLiteMemoryStore:
                     created_at_hour REAL NOT NULL,
                     last_accessed_hour REAL NOT NULL,
                     access_count INTEGER NOT NULL,
+                    world_source TEXT NOT NULL DEFAULT 'contact_message',
+                    entity_id TEXT,
+                    provenance TEXT NOT NULL DEFAULT 'direct_contact',
                     tags_json TEXT NOT NULL,
                     metadata_json TEXT NOT NULL,
                     embedding_json TEXT
                 )
                 """
             )
-            # Auto-migrate V0.0.1 tables lacking embedding_json
+            # Seamless auto-migration for older V0.0.1 / V0.1.0 databases
             cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(memories)").fetchall()}
             if "embedding_json" not in cols:
                 self._conn.execute("ALTER TABLE memories ADD COLUMN embedding_json TEXT")
+            if "world_source" not in cols:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN world_source TEXT NOT NULL DEFAULT 'contact_message'")
+            if "entity_id" not in cols:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN entity_id TEXT")
+            if "provenance" not in cols:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN provenance TEXT NOT NULL DEFAULT 'direct_contact'")
+
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_instance_tier ON memories(instance_id, tier)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memories_instance_entity ON memories(instance_id, entity_id)"
             )
             self._conn.execute(
                 """
@@ -99,9 +111,26 @@ class SQLiteMemoryStore:
                 )
                 """
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_logs (
+                    id TEXT PRIMARY KEY,
+                    lineage_id TEXT NOT NULL,
+                    event_seq INTEGER NOT NULL,
+                    wall_timestamp REAL NOT NULL,
+                    lived_hours REAL NOT NULL,
+                    category TEXT NOT NULL,
+                    entity_id TEXT,
+                    summary TEXT NOT NULL,
+                    details_json TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_lineage_seq ON audit_logs(lineage_id, event_seq)"
+            )
 
     def save_runtime_state(self, instance_id: str, snapshot: dict) -> None:
-        """Persist full engine runtime snapshot (clock, state_bus, ambient, dialogue history)."""
         with self._conn:
             self._conn.execute(
                 """
@@ -112,7 +141,6 @@ class SQLiteMemoryStore:
             )
 
     def load_runtime_state(self, instance_id: str) -> dict | None:
-        """Load persisted engine runtime snapshot if present."""
         row = self._conn.execute(
             "SELECT snapshot_json FROM runtime_state WHERE instance_id = ?",
             (instance_id,),
@@ -120,6 +148,66 @@ class SQLiteMemoryStore:
         if row is None:
             return None
         return json.loads(row["snapshot_json"])
+
+    def append_audit(self, record: AuditRecord) -> AuditRecord:
+        """Append an immutable local audit record (Physics Law 4)."""
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO audit_logs (
+                    id, lineage_id, event_seq, wall_timestamp, lived_hours,
+                    category, entity_id, summary, details_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.id,
+                    record.lineage_id,
+                    record.event_seq,
+                    record.wall_timestamp,
+                    record.lived_hours,
+                    record.category,
+                    record.entity_id,
+                    record.summary,
+                    json.dumps(record.details, ensure_ascii=False),
+                ),
+            )
+        return record
+
+    def list_audits(
+        self,
+        *,
+        lineage_id: str | None = None,
+        category: str | None = None,
+        limit: int = 100,
+    ) -> list[AuditRecord]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if lineage_id:
+            clauses.append("lineage_id = ?")
+            params.append(lineage_id)
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, limit))
+        rows = self._conn.execute(
+            f"SELECT * FROM audit_logs {where} ORDER BY event_seq ASC, rowid ASC LIMIT ?",
+            params,
+        ).fetchall()
+        return [
+            AuditRecord(
+                id=r["id"],
+                lineage_id=r["lineage_id"],
+                event_seq=int(r["event_seq"]),
+                wall_timestamp=float(r["wall_timestamp"]),
+                lived_hours=float(r["lived_hours"]),
+                category=r["category"],
+                entity_id=r["entity_id"],
+                summary=r["summary"],
+                details=json.loads(r["details_json"]),
+            )
+            for r in rows
+        ]
 
     def close(self) -> None:
         self._conn.close()
@@ -145,6 +233,9 @@ class SQLiteMemoryStore:
             created_at_hour=float(row["created_at_hour"]),
             last_accessed_hour=float(row["last_accessed_hour"]),
             access_count=int(row["access_count"]),
+            world_source=row["world_source"] or "contact_message",
+            entity_id=row["entity_id"],
+            provenance=row["provenance"] or "direct_contact",
             tags=json.loads(row["tags_json"]),
             metadata=json.loads(row["metadata_json"]),
         )
@@ -161,8 +252,9 @@ class SQLiteMemoryStore:
                 INSERT OR REPLACE INTO memories (
                     id, instance_id, tier, content, salience, half_life_hours,
                     created_at_hour, last_accessed_hour, access_count,
+                    world_source, entity_id, provenance,
                     tags_json, metadata_json, embedding_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item.id,
@@ -174,6 +266,9 @@ class SQLiteMemoryStore:
                     item.created_at_hour,
                     item.last_accessed_hour,
                     item.access_count,
+                    item.world_source,
+                    item.entity_id,
+                    item.provenance,
                     json.dumps(item.tags, ensure_ascii=False),
                     json.dumps(item.metadata, ensure_ascii=False),
                     json.dumps(vector) if vector is not None else None,
@@ -208,13 +303,23 @@ class SQLiteMemoryStore:
         limit: int = 5,
         tiers: list[MemoryTier] | None = None,
         touch: bool = True,
+        entity_id: str | None = None,
     ) -> list[MemoryQueryResult]:
         target_tiers = tiers or [MemoryTier.EPISODIC, MemoryTier.SEMANTIC]
         placeholders = ",".join("?" for _ in target_tiers)
-        rows = self._conn.execute(
-            f"SELECT * FROM memories WHERE instance_id = ? AND tier IN ({placeholders})",
-            [instance_id, *[t.value for t in target_tiers]],
-        ).fetchall()
+        # Multi-entity isolation: when querying for a specific entity_id, include memories tied to that entity
+        # OR non-entity personal digital observations (entity_id IS NULL), NEVER leak another contact's conflict!
+        if entity_id is not None:
+            rows = self._conn.execute(
+                f"SELECT * FROM memories WHERE instance_id = ? AND tier IN ({placeholders}) "
+                "AND (entity_id = ? OR entity_id IS NULL)",
+                [instance_id, *[t.value for t in target_tiers], entity_id],
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                f"SELECT * FROM memories WHERE instance_id = ? AND tier IN ({placeholders})",
+                [instance_id, *[t.value for t in target_tiers]],
+            ).fetchall()
 
         if not rows:
             return []

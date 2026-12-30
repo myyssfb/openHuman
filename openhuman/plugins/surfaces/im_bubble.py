@@ -1,137 +1,78 @@
-"""IMBubbleSurface: optional instant-messaging surface plugin (WeChat/Feishu bubbles, PersonalLife, VoiceSamples)."""
+"""IMBubbleSurface (Clean V0.2): pure short-message medium adapter — ZERO meatspace daily scripts."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
-
-from openhuman.core.events import AmbientContext, InteractionEvent
+from openhuman.core.events import DigitalContext
 from openhuman.core.identity import Identity
 from openhuman.core.modulator import EngagementLevel, InteractionStance, ModulationDirective
 
-
-class VoiceSample(BaseModel):
-    """Positive expression schema anchor: how this person thinks internally vs what leaves their mouth."""
-
-    situation: str
-    inner: str
-    reply: str
-
-
-class PersonalLife(BaseModel):
-    """Concrete everyday life background carried by the IM surface plugin (not hardcoded in core)."""
-
-    daily_habits: list[str] = Field(default_factory=list)
-    interests: list[str] = Field(default_factory=list)
-    quirks: list[str] = Field(default_factory=list)
-    recent_anecdotes: list[str] = Field(default_factory=list)
-
-
 _ENGAGEMENT_TO_IM_BURST: dict[EngagementLevel, str] = {
-    EngagementLevel.LOW: "极简 1 条气泡（2–10 个字即可，不用硬凑两条，句末别加句号）",
-    EngagementLevel.MEDIUM: "1–2 条随性短气泡（长短随意，每条 3–16 字，句末别加句号）",
-    EngagementLevel.HIGH: "聊到兴头上或感兴趣的话题，可长短交错发 2–3 条碎气泡，自然带出个人经历或联想（句末别加句号，不用破折号）",
+    EngagementLevel.LOW: "极简 1 条短消息（简短清晰，说完就停）",
+    EngagementLevel.MEDIUM: "1–2 条自然短消息（长短随状态变化，不写公文清单）",
+    EngagementLevel.HIGH: "可自然拆成 2–3 条节奏错落的短消息展开观点，但保持平实自然",
 }
 
 
 class IMBubbleSurface:
-    """Pluggable IM chat surface encapsulating personal life, voice samples, warmth, and bubble rhythm."""
+    """Pluggable IM chat medium adapter (pure formatting/pacing only; strictly obeys L0 & A1/A4)."""
 
     name = "im_bubble"
 
     def __init__(
         self,
         *,
-        default_tone: str = "熟人随手发消息的口吻",
-        rhythm: str = "长短随心，不工整",
-        warmth: float = 0.5,
-        speech_particles: list[str] | None = None,
-        voice_samples: list[dict[str, str] | VoiceSample] | None = None,
-        personal_life: dict[str, Any] | PersonalLife | None = None,
+        default_tone: str = "即时通讯里的自然平等口吻",
+        rhythm: str = "长短随当下状态变化，不工整堆砌",
         restraint_rules: list[str] | None = None,
     ) -> None:
         self.default_tone = default_tone
         self.rhythm = rhythm
-        self.warmth = max(0.0, min(1.0, float(warmth)))
-        self.speech_particles = list(speech_particles or [])
-        self.voice_samples = [
-            s if isinstance(s, VoiceSample) else VoiceSample.model_validate(s)
-            for s in (voice_samples or [])
-        ]
-        if isinstance(personal_life, PersonalLife):
-            self.personal_life = personal_life
-        elif isinstance(personal_life, dict):
-            self.personal_life = PersonalLife.model_validate(personal_life)
-        else:
-            self.personal_life = PersonalLife()
         self.restraint_rules = list(restraint_rules or [])
-
-    def evaluate_interest(self, event: InteractionEvent | None) -> list[str]:
-        if event is None or not self.personal_life.interests:
-            return []
-        haystack = (event.raw_text + " " + " ".join(event.topics)).lower()
-        hits: list[str] = []
-        for interest in self.personal_life.interests:
-            key = interest.strip().lower()
-            if not key:
-                continue
-            if key in haystack or any(len(tok) >= 2 and tok in key for tok in event.topics):
-                hits.append(interest)
-        return hits
 
     def render_sections(
         self,
         identity: Identity,
         directive: ModulationDirective,
         *,
-        ambient: AmbientContext | None = None,
+        digital_context: DigitalContext | None = None,
     ) -> list[str]:
-        sections: list[str] = []
-
-        life = self.personal_life
-        life_lines: list[str] = []
-        if life.daily_habits:
-            life_lines.append("平时日常：" + "、".join(life.daily_habits))
-        if life.interests:
-            life_lines.append("聊到会来劲的事：" + "、".join(life.interests))
-        if life.quirks:
-            life_lines.append("个人习惯/小癖好：" + "、".join(life.quirks))
-        if life.recent_anecdotes:
-            life_lines.append("最近自己遇到的事：" + "；".join(life.recent_anecdotes))
-        if life_lines:
-            sections.append("个人生活底色（相关时自然带出，别硬塞）：\n- " + "\n- ".join(life_lines))
-
+        _ = (identity, digital_context)
         style_lines = [
-            f"- 表达媒介：手机即时聊天（微信/飞书式短气泡）",
-            f"- 说话口吻：{self.default_tone}（节奏：{self.rhythm}）",
-            f"- 本轮气泡节奏：{_ENGAGEMENT_TO_IM_BURST[directive.engagement]}",
+            "- 表达媒介：即时文字聊天（短消息分段形式）",
+            f"- 表达口吻：{self.default_tone}（节奏：{self.rhythm}）",
+            f"- 本轮消息节奏：{_ENGAGEMENT_TO_IM_BURST[directive.engagement]}",
+            "- 真实性红线：仅围绕数字世界真实经历、当下判断或对方内容表达，严禁编造任何肉身生活细节",
         ]
-        if self.speech_particles and directive.stance != InteractionStance.STOP_HERE:
-            style_lines.append(f"- 常用松弛语气词（按心情偶尔带一点）：{' / '.join(self.speech_particles)}")
+        if directive.stance == InteractionStance.AUTONOMY_BOUNDARY:
+            style_lines.append("- 抗拒收口：简短直接表明态度后即停，不附加讨好解释")
         if self.restraint_rules:
             style_lines.extend(f"- {r}" for r in self.restraint_rules)
-        sections.append("外层表达风格（IM 媒介插件）：\n" + "\n".join(style_lines))
+        return ["外层表达风格（纯净 IM 媒介插件）：\n" + "\n".join(style_lines)]
 
-        if self.voice_samples:
-            sample_blocks = [
-                f"- 场景：{s.situation}\n  <inner>{s.inner}</inner>\n  <reply>{s.reply}</reply>"
-                for s in self.voice_samples
-            ]
-            sections.append("平时的说话样例（参考节奏和分寸，不要照抄原句）：\n" + "\n".join(sample_blocks))
-
-        return sections
-
-    def output_contract(self, directive: ModulationDirective) -> str:
+    def output_contract(
+        self,
+        directive: ModulationDirective,
+        *,
+        prelinguistic_silent: bool = False,
+    ) -> str:
         burst_rule = _ENGAGEMENT_TO_IM_BURST[directive.engagement]
+        if prelinguistic_silent:
+            return (
+                "输出格式（前语言静默模式：本轮无需编写内心独白）：\n"
+                "<inner></inner>\n"
+                f"<reply>真正发到聊天框里的自然口语（遵守本轮节奏：{burst_rule}；多条消息用换行分隔）</reply>"
+            )
         return (
             "输出格式（严格遵守，单次输出两段）：\n"
-            "<inner>1-2 句只给自己看的真实念头、判断或情绪吐槽（把分析、确认、腹诽全留在这里）</inner>\n"
-            f"<reply>真正发到聊天框里的口语（遵守本轮气泡节奏：{burst_rule}；不要破折号，不要句末句号，多条气泡用换行分隔）</reply>"
+            "<inner>1-2 句只给自己看的真实判断（仅锚定真实状态与记忆，严禁虚构经历）</inner>\n"
+            f"<reply>真正发到聊天框里的自然口语（遵守本轮节奏：{burst_rule}；多条消息用换行分隔）</reply>"
         )
 
     def postprocess_reply(self, reply: str, directive: ModulationDirective) -> str:
+        _ = directive
         return reply.strip()
 
     def snapshot(self) -> dict[str, Any]:
-        return {"surface": self.name, "warmth": self.warmth, "interests": self.personal_life.interests}
+        return {"surface": self.name, "default_tone": self.default_tone, "rhythm": self.rhythm}

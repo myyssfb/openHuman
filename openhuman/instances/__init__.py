@@ -1,4 +1,4 @@
-"""Instance loader: assemble an OpenHumanEngine purely from declarative JSON + PluginRegistry."""
+"""Instance loader: assemble an Authentic Digital Life embryo purely from declarative JSON + PluginRegistry."""
 
 from __future__ import annotations
 
@@ -9,16 +9,18 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from openhuman.core.appraisal import EventAppraiser
+from openhuman.core.brainstem import MetabolicLimits
 from openhuman.core.engine import OpenHumanEngine
 from openhuman.core.identity import Identity
-from openhuman.core.llm import EventClassifier, LLMProvider
+from openhuman.core.llm import LLMProvider
 from openhuman.core.memory import Embedder, MemoryItem, MemoryStore, MemoryTier
 from openhuman.core.memory_bias import MemoryBiasPlugin
 from openhuman.core.plugins import PluginRegistry
 from openhuman.core.state_bus import StateBus, StatePlugin
 from openhuman.core.surface import SurfacePlugin
 from openhuman.plugins.bias import BIAS_PLUGIN_REGISTRY
-from openhuman.plugins.llm import DeterministicMockLLM, HeuristicEventClassifier
+from openhuman.plugins.llm import DeterministicMockLLM, HeuristicAppraiser
 from openhuman.plugins.memory import SQLiteMemoryStore
 from openhuman.plugins.states import STATE_PLUGIN_REGISTRY
 from openhuman.plugins.surfaces import SURFACE_PLUGIN_REGISTRY
@@ -33,13 +35,15 @@ class PluginSpec(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-# Backward-compatible alias
-StatePluginSpec = PluginSpec
-
-
 class InstanceConfig(BaseModel):
     identity: Identity
-    state_plugins: list[PluginSpec] = Field(default_factory=list)
+    state_plugins: list[PluginSpec] = Field(
+        default_factory=lambda: [
+            PluginSpec(name="affect"),
+            PluginSpec(name="relational_graph"),
+            PluginSpec(name="vitality_drive"),
+        ]
+    )
     surface: PluginSpec = Field(default_factory=lambda: PluginSpec(name="neutral"))
     memory_bias: PluginSpec = Field(default_factory=lambda: PluginSpec(name="default_memory_bias"))
     seed_core_memories: list[str] = Field(default_factory=list)
@@ -63,19 +67,22 @@ def build_engine_from_config(
     name_or_path: str | Path,
     *,
     llm: LLMProvider | None = None,
-    classifier: EventClassifier | None = None,
+    appraiser: EventAppraiser | None = None,
     memory_store: MemoryStore | None = None,
     embedder: Embedder | None = None,
     surface: SurfacePlugin | None = None,
     memory_bias: MemoryBiasPlugin | None = None,
     consolidation_llm: LLMProvider | None = None,
+    metabolic_limits: MetabolicLimits | None = None,
+    authorized_write_affordances: set[str] | None = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
     auto_persist: bool = False,
     auto_load: bool = True,
+    detect_suspension_gap: bool = False,
     extra_plugin_registry: dict[str, type] | None = None,
 ) -> OpenHumanEngine:
-    """Build a complete OpenHumanEngine purely from config without changing kernel code."""
+    """Build a complete V0.2 OpenHumanEngine purely from config without changing kernel code."""
     cfg = load_instance_config(name_or_path)
     state_registry = PluginRegistry({**STATE_PLUGIN_REGISTRY, **(extra_plugin_registry or {})})
     surface_registry = PluginRegistry({**SURFACE_PLUGIN_REGISTRY, **(extra_plugin_registry or {})})
@@ -101,6 +108,8 @@ def build_engine_from_config(
                     content=mem_text,
                     salience=1.0,
                     half_life_hours=87600.0,
+                    world_source="seed_constitution",
+                    provenance=f"instance_seed:{cfg.identity.id}",
                 )
             )
 
@@ -109,14 +118,16 @@ def build_engine_from_config(
         state_bus=StateBus(mounted_plugins),
         memory_store=store,
         llm=llm or DeterministicMockLLM(),
-        classifier=classifier or HeuristicEventClassifier(),
+        appraiser=appraiser or HeuristicAppraiser(),
         surface=resolved_surface,
         memory_bias=resolved_bias,
         consolidation_llm=consolidation_llm,
+        metabolic_limits=metabolic_limits,
+        authorized_write_affordances=authorized_write_affordances,
         max_tokens=max_tokens if max_tokens is not None else cfg.max_tokens,
         temperature=temperature if temperature is not None else cfg.temperature,
         auto_persist=auto_persist,
     )
     if auto_load:
-        engine.load()
+        engine.load(detect_suspension_gap=detect_suspension_gap)
     return engine

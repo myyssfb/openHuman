@@ -1,38 +1,40 @@
-"""SurfacePlugin primitive: completely decouples output medium, style, and persona life from the core kernel."""
+"""SurfacePlugin primitive: pure medium-expression adapter (zero meatspace scripts, zero preset relationships)."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-    from openhuman.core.events import AmbientContext, InteractionEvent
+    from openhuman.core.events import DigitalContext
     from openhuman.core.identity import Identity
     from openhuman.core.modulator import ModulationDirective
 
 
 @runtime_checkable
 class SurfacePlugin(Protocol):
-    """Renders medium-specific expression rules, personal life context, and output formatting."""
+    """Renders medium-specific formatting & rhythm rules without injecting fictional personal scripts."""
 
     name: str
-
-    def evaluate_interest(self, event: InteractionEvent | None) -> list[str]:
-        """Optional hook: return matched personal interest topics to modulate engagement level."""
 
     def render_sections(
         self,
         identity: Identity,
         directive: ModulationDirective,
         *,
-        ambient: AmbientContext | None = None,
+        digital_context: DigitalContext | None = None,
     ) -> list[str]:
-        """Return medium/style prompt sections (personal life, voice samples, formatting rules)."""
+        """Return medium-specific formatting/pacing sections (pure expression medium only)."""
 
-    def output_contract(self, directive: ModulationDirective) -> str:
-        """Return the <inner>/<reply> output format instructions tailored to this medium."""
+    def output_contract(
+        self,
+        directive: ModulationDirective,
+        *,
+        prelinguistic_silent: bool = False,
+    ) -> str:
+        """Return the output format instructions (respects §4.3.3 pre-linguistic silence)."""
 
     def postprocess_reply(self, reply: str, directive: ModulationDirective) -> str:
-        """Optional post-generation filter/formatting hook for the spoken output."""
+        """Optional post-generation formatting hook."""
 
     def snapshot(self) -> dict[str, Any]:
-        """Optional metadata snapshot."""
+        """Serializable metadata snapshot."""

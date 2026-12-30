@@ -52,7 +52,14 @@ class OpenAICompatibleLLM:
 
         resp.raise_for_status()
         data = resp.json()
-        return str(data["choices"][0]["message"]["content"]).strip()
+        message = data["choices"][0]["message"]
+        content = message.get("content")
+        if content is None:
+            return ""
+        if isinstance(content, list):
+            parts = [str(part.get("text", "")) for part in content if isinstance(part, dict)]
+            return "".join(parts).strip()
+        return str(content).strip()
 
 
 class OpenAICompatibleEmbedder:

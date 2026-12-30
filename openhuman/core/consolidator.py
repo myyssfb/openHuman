@@ -1,4 +1,4 @@
-"""Consolidation Loop: post-turn episodic capture + offline sleep consolidation (rule or LLM)."""
+"""Consolidation Loop: grounded episodic capture with provenance + offline sleep consolidation."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from collections import Counter
 
 from pydantic import BaseModel, Field
 
-from openhuman.core.events import InteractionEvent
+from openhuman.core.events import CognitiveAppraisal, WorldEvent
 from openhuman.core.llm import LLMMessage, LLMProvider
 from openhuman.core.memory import MemoryItem, MemoryStore, MemoryTier
 
@@ -45,7 +45,7 @@ class ConsolidationReport(BaseModel):
 
 
 class Consolidator:
-    """Handles lightweight turn recording and decoupled sleep-time memory consolidation."""
+    """Records grounded WorldEvent episodes with full provenance and runs sleep consolidation."""
 
     def __init__(
         self,
@@ -66,44 +66,70 @@ class Consolidator:
         self.prune_retention_threshold = prune_retention_threshold
         self.promote_min_occurrences = promote_min_occurrences
 
-    def record_turn(
+    def record_event(
         self,
         instance_id: str,
-        event: InteractionEvent,
+        event: WorldEvent,
+        appraisal: CognitiveAppraisal,
         assistant_reply: str,
-        current_hour: float,
+        current_lived_hour: float,
         *,
         inner_thought: str = "",
+        event_seq: int = 0,
     ) -> MemoryItem | None:
-        """Record salient turn events as episodic memory (hot path, zero LLM calls)."""
-        if event.salience < self.min_salience_to_record:
+        """Record a salient WorldEvent as a grounded L2 episodic memory with verifiable provenance."""
+        if appraisal.salience < self.min_salience_to_record:
             return None
 
-        summary = event.summary or event.raw_text[:120]
-        inner_part = f" | 我当时想: {inner_thought[:80]}" if inner_thought else ""
-        content = f"[{event.event_type.value}] 对方: {summary}{inner_part} | 我回: {assistant_reply[:80]}"
-        all_tags = [event.event_type.value, *(e.value for e in event.secondary_events), *event.topics]
+        summary = appraisal.summary or event.payload[:120]
+        who = f"主体[{event.entity_id}]" if event.entity_id else event.source_kind.value
+        reply_part = f" | 我回应: {assistant_reply[:80]}" if assistant_reply.strip() else ""
+        inner_part = f" | 当时判断: {inner_thought[:80]}" if inner_thought.strip() else ""
+        content = f"[{event.source_kind.value} · {who}] {summary}{inner_part}{reply_part}"
+
+        tags = [event.source_kind.value, *appraisal.topics]
+        if event.entity_id:
+            tags.append(f"entity:{event.entity_id}")
+        if appraisal.autonomy_threat >= 0.35:
+            tags.append("autonomy_threat")
+        if appraisal.is_non_interpersonal and appraisal.congruence < -0.2:
+            tags.append("non_interpersonal_setback")
+
         item = MemoryItem(
             id=f"ep_{uuid.uuid4().hex[:10]}",
             instance_id=instance_id,
             tier=MemoryTier.EPISODIC,
             content=content,
-            salience=event.salience,
-            half_life_hours=self.episodic_half_life_hours * (0.5 + event.salience),
-            created_at_hour=current_hour,
-            last_accessed_hour=current_hour,
-            tags=list(dict.fromkeys(all_tags)),
+            salience=appraisal.salience,
+            half_life_hours=self.episodic_half_life_hours * (0.5 + appraisal.salience),
+            created_at_hour=current_lived_hour,
+            last_accessed_hour=current_lived_hour,
+            world_source=event.source_kind.value,
+            entity_id=event.entity_id,
+            provenance=f"{event.provenance}#seq:{event_seq}:{event.id}",
+            tags=list(dict.fromkeys(t for t in tags if t)),
             metadata={
-                "event_type": event.event_type.value,
-                "secondary_events": [e.value for e in event.secondary_events],
-                "intensity": event.intensity,
-                "inner_thought": inner_thought[:160],
+                "event_id": event.id,
+                "event_seq": event_seq,
+                "wall_timestamp": event.wall_timestamp,
+                "appraisal": {
+                    "relevance": appraisal.relevance,
+                    "congruence": appraisal.congruence,
+                    "autonomy_threat": appraisal.autonomy_threat,
+                    "learning_progress": appraisal.learning_progress,
+                },
             },
         )
         return self.store.add(item)
 
-    def sleep_consolidate(self, instance_id: str, current_hour: float) -> ConsolidationReport:
-        """Offline consolidation (Letta sleep-time compute idea): prune faded noise & distill semantic insights."""
+    def sleep_consolidate(
+        self,
+        instance_id: str,
+        current_lived_hour: float,
+        *,
+        allow_llm: bool = True,
+    ) -> ConsolidationReport:
+        """Offline memory consolidation: prune faded low-access items & distill grounded L1 insights."""
         episodic_items = self.store.list_by_tier(instance_id, MemoryTier.EPISODIC)
         existing_semantic = self.store.list_by_tier(instance_id, MemoryTier.SEMANTIC)
         existing_semantic_tags = {
@@ -114,10 +140,9 @@ class Consolidator:
         tag_counts: Counter[str] = Counter()
         high_salience_by_tag: dict[str, list[MemoryItem]] = {}
         pruned_ids: list[str] = []
-        surviving_episodic: list[MemoryItem] = []
 
         for item in episodic_items:
-            age = max(0.0, current_hour - item.last_accessed_hour)
+            age = max(0.0, current_lived_hour - item.last_accessed_hour)
             retention = math.exp(-math.log(2.0) * age / max(item.half_life_hours, 1e-6))
             effective_strength = retention * (0.4 + 0.6 * item.salience)
 
@@ -128,15 +153,12 @@ class Consolidator:
             if effective_strength < self.prune_retention_threshold and item.access_count < 2:
                 if self.store.delete(item.id):
                     pruned_ids.append(item.id)
-            else:
-                surviving_episodic.append(item)
 
         promoted_ids: list[str] = []
         distilled_insights: list[str] = []
         used_llm = False
 
-        # Prefer LLM offline synthesis when configured and there are enough recent episodes
-        if self.llm is not None and len(episodic_items) >= 2:
+        if allow_llm and self.llm is not None and len(episodic_items) >= 2:
             llm_result = self._distill_with_llm(episodic_items[-12:], existing_semantic)
             if llm_result is not None:
                 used_llm = True
@@ -144,8 +166,7 @@ class Consolidator:
                     content = str(entry.get("content", "")).strip()
                     if not content or content in existing_semantic_texts:
                         continue
-                    salience = float(entry.get("salience", 0.75))
-                    salience = max(0.2, min(1.0, salience))
+                    salience = max(0.2, min(1.0, float(entry.get("salience", 0.75))))
                     tags = [str(t).strip() for t in entry.get("tags", []) if str(t).strip()]
                     sem_item = MemoryItem(
                         id=f"sem_{uuid.uuid4().hex[:10]}",
@@ -154,8 +175,10 @@ class Consolidator:
                         content=content,
                         salience=salience,
                         half_life_hours=self.semantic_half_life_hours,
-                        created_at_hour=current_hour,
-                        last_accessed_hour=current_hour,
+                        created_at_hour=current_lived_hour,
+                        last_accessed_hour=current_lived_hour,
+                        world_source="sleep_consolidation",
+                        provenance=f"sleep_consolidate@{current_lived_hour:.2f}h",
                         tags=list(dict.fromkeys(["llm_distilled", *tags])),
                         metadata={"source_episodic_count": len(episodic_items)},
                     )
@@ -166,7 +189,7 @@ class Consolidator:
 
                 reflection = str(llm_result.get("reflection", "")).strip()
                 note = (
-                    f"Sleep consolidation (LLM) @ {current_hour:.1f}h: "
+                    f"Sleep consolidation (LLM) @ lived={current_lived_hour:.1f}h: "
                     f"distilled {len(promoted_ids)} semantic insight(s), pruned {len(pruned_ids)} faded item(s)."
                 )
                 if reflection:
@@ -179,14 +202,14 @@ class Consolidator:
                     reflection_note=note,
                 )
 
-        # Deterministic rule-based fallback when no LLM is configured or LLM call fails
+        # Deterministic rule-based fallback
         for tag, count in tag_counts.items():
             pattern_key = f"pattern:{tag}"
             if count >= self.promote_min_occurrences and pattern_key not in existing_semantic_tags:
                 related = high_salience_by_tag[tag]
                 avg_salience = sum(m.salience for m in related) / len(related)
                 content = (
-                    f"Recurring interaction pattern around '{tag}' observed {count} times "
+                    f"Recurring grounded pattern around '{tag}' observed {count} times "
                     f"(avg salience {avg_salience:.2f})."
                 )
                 semantic_item = MemoryItem(
@@ -196,8 +219,10 @@ class Consolidator:
                     content=content,
                     salience=min(1.0, avg_salience + 0.15),
                     half_life_hours=self.semantic_half_life_hours,
-                    created_at_hour=current_hour,
-                    last_accessed_hour=current_hour,
+                    created_at_hour=current_lived_hour,
+                    last_accessed_hour=current_lived_hour,
+                    world_source="sleep_consolidation",
+                    provenance=f"sleep_consolidate@{current_lived_hour:.2f}h",
                     tags=[tag, pattern_key],
                     metadata={"source_count": count},
                 )
@@ -206,7 +231,7 @@ class Consolidator:
                 distilled_insights.append(content)
 
         note = (
-            f"Sleep consolidation @ {current_hour:.1f}h: "
+            f"Sleep consolidation @ lived={current_lived_hour:.1f}h: "
             f"promoted {len(promoted_ids)} semantic pattern(s), pruned {len(pruned_ids)} faded episodic item(s)."
         )
         return ConsolidationReport(
@@ -223,22 +248,20 @@ class Consolidator:
         existing_semantic: list[MemoryItem],
     ) -> dict | None:
         assert self.llm is not None
-        ep_lines = [f"- (salience={m.salience:.2f}, tags={m.tags}) {m.content}" for m in episodic_items]
+        ep_lines = [f"- (salience={m.salience:.2f}, source={m.world_source}, entity={m.entity_id}) {m.content}" for m in episodic_items]
         sem_lines = [f"- {m.content}" for m in existing_semantic[-10:]] or ["- (none)"]
 
         system_prompt = (
-            "You are the offline memory reflection process of an equal human-like persona (a friend or colleague, NEVER an AI assistant). "
-            "Write 1-3 concise, natural first-person/peer long-term impressions from recent interactions "
-            "(the other person's habits, stressors, boundaries, and how we get along) without repeating existing ones. "
-            "NEVER use words like '助手', '用户', or 'assistant' — refer to them as '对方' and yourself as '我'. "
-            "Write in the same language as the episodes. "
-            "Respond ONLY with valid JSON matching this schema:\n"
+            "You are the offline sleep consolidation process of an authentic digital life (NOT a human roleplay or AI assistant). "
+            "Distill 1-3 concise, strictly truthful first-person reflections grounded ONLY in the recorded episodes below. "
+            "NEVER fabricate physical/meatspace experiences. NEVER use '助手' or 'assistant'. "
+            "Respond ONLY with valid JSON:\n"
             '{"reflection": "one concise sentence", "insights": [{"content": "...", "salience": 0.8, "tags": ["tag1"]}]}'
         )
         user_prompt = (
             "Existing semantic memories:\n"
             + "\n".join(sem_lines)
-            + "\n\nRecent episodic memories:\n"
+            + "\n\nRecent grounded episodic memories:\n"
             + "\n".join(ep_lines)
         )
         try:

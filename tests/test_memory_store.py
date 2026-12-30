@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from openhuman.core.consolidator import Consolidator
-from openhuman.core.events import EventType, InteractionEvent
+from openhuman.core.events import CognitiveAppraisal, WorldEvent, WorldSourceKind
 from openhuman.core.memory import MemoryItem, MemoryTier
 from openhuman.plugins.memory import SQLiteMemoryStore
 
@@ -16,7 +16,7 @@ def test_sqlite_memory_decay_and_reinforcement(tmp_path: Path) -> None:
             id="m_fresh",
             instance_id="inst1",
             tier=MemoryTier.EPISODIC,
-            content="用户偏好使用 Python 3.12 和 SQLite 做本地记忆存储",
+            content="联络人提到采用 Python 3.12 和 SQLite 做本地记忆存储",
             salience=0.8,
             half_life_hours=24.0,
             created_at_hour=90.0,
@@ -27,7 +27,7 @@ def test_sqlite_memory_decay_and_reinforcement(tmp_path: Path) -> None:
             id="m_older",
             instance_id="inst1",
             tier=MemoryTier.EPISODIC,
-            content="用户偏好使用 Python 3.12 和 SQLite 做本地记忆存储",
+            content="联络人提到采用 Python 3.12 和 SQLite 做本地记忆存储",
             salience=0.8,
             half_life_hours=24.0,
             created_at_hour=55.0,
@@ -38,7 +38,7 @@ def test_sqlite_memory_decay_and_reinforcement(tmp_path: Path) -> None:
             id="m_expired",
             instance_id="inst1",
             tier=MemoryTier.EPISODIC,
-            content="用户偏好使用 Python 3.12 和 SQLite 做本地记忆存储",
+            content="联络人提到采用 Python 3.12 和 SQLite 做本地记忆存储",
             salience=0.8,
             half_life_hours=24.0,
             created_at_hour=0.0,
@@ -66,38 +66,22 @@ def test_sleep_consolidation_promotes_patterns_and_prunes_faded_noise() -> None:
         promote_min_occurrences=2,
     )
     try:
-        ev1 = InteractionEvent(
-            raw_text="架构方案需要明确边界",
-            event_type=EventType.TASK_REQUEST,
-            intensity=0.6,
-            salience=0.7,
-            topics=["架构方案"],
-        )
-        ev2 = InteractionEvent(
-            raw_text="继续细化架构方案的插件接口",
-            event_type=EventType.TASK_REQUEST,
-            intensity=0.6,
-            salience=0.75,
-            topics=["架构方案"],
-        )
-        noise = InteractionEvent(
-            raw_text="随便聊聊天气",
-            event_type=EventType.NEUTRAL,
-            intensity=0.3,
-            salience=0.3,
-            topics=["天气"],
-        )
+        ev1 = WorldEvent(source_kind=WorldSourceKind.CONTACT_MESSAGE, entity_id="c1", payload="架构方案需要明确边界")
+        app1 = CognitiveAppraisal(relevance=0.7, congruence=0.2, salience=0.7, topics=["架构方案"], summary=ev1.payload)
+        ev2 = WorldEvent(source_kind=WorldSourceKind.CONTACT_MESSAGE, entity_id="c1", payload="继续细化架构方案的插件接口")
+        app2 = CognitiveAppraisal(relevance=0.75, congruence=0.25, salience=0.75, topics=["架构方案"], summary=ev2.payload)
+        ev3 = WorldEvent(source_kind=WorldSourceKind.CONTACT_MESSAGE, entity_id="c1", payload="随便打个招呼")
+        app3 = CognitiveAppraisal(relevance=0.3, congruence=0.0, salience=0.3, topics=["招呼"], summary=ev3.payload)
 
-        consolidator.record_turn("inst1", ev1, "先看边界", current_hour=0.0)
-        consolidator.record_turn("inst1", ev2, "定义协议", current_hour=1.0)
-        consolidator.record_turn("inst1", noise, "今天多云", current_hour=0.0)
+        consolidator.record_event("inst1", ev1, app1, "先看边界", current_lived_hour=0.0, event_seq=1)
+        consolidator.record_event("inst1", ev2, app2, "定义协议", current_lived_hour=1.0, event_seq=2)
+        consolidator.record_event("inst1", ev3, app3, "收到", current_lived_hour=0.0, event_seq=3)
 
-        # Jump 120 hours forward and run offline sleep consolidation
-        report = consolidator.sleep_consolidate("inst1", current_hour=120.0)
+        report = consolidator.sleep_consolidate("inst1", current_lived_hour=120.0)
         assert len(report.promoted_semantic_ids) >= 1
         assert len(report.pruned_episodic_ids) >= 1
 
         semantics = store.list_by_tier("inst1", MemoryTier.SEMANTIC)
-        assert any("架构方案" in m.content or "task_request" in m.content for m in semantics)
+        assert any("架构方案" in m.content or "contact_message" in m.content for m in semantics)
     finally:
         store.close()

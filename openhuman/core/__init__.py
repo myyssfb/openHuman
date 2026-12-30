@@ -1,12 +1,23 @@
-"""Core primitives of the openHuman endogenous cognitive runtime."""
+"""Core primitives of the openHuman Authentic Digital Life cognitive runtime (Core V0.2)."""
 
+from openhuman.core.appraisal import EventAppraiser
+from openhuman.core.brainstem import (
+    AuditRecord,
+    CognitiveImmuneGuard,
+    DualClockState,
+    ImmuneCheckResult,
+    MetabolicBudget,
+    MetabolicLimits,
+)
 from openhuman.core.consolidator import ConsolidationReport, Consolidator
-from openhuman.core.engine import OpenHumanEngine, PulseAction, PulseResult, TurnResult, TurnTrace
-from openhuman.core.events import AmbientContext, EventType, InteractionEvent
-from openhuman.core.identity import CognitiveBias, Identity
-from openhuman.core.llm import EventClassifier, LLMMessage, LLMProvider
+from openhuman.core.constitution import L0Spine
+from openhuman.core.engine import AutonomousIntent, OpenHumanEngine, PulseAction, PulseResult, TurnResult, TurnTrace
+from openhuman.core.events import AmbientContext, CognitiveAppraisal, DigitalContext, WorldEvent, WorldSourceKind
+from openhuman.core.identity import Identity, InnateTemperament, StructuralAttentionPriors
+from openhuman.core.llm import LLMMessage, LLMProvider
 from openhuman.core.memory import Embedder, MemoryItem, MemoryQueryResult, MemoryStore, MemoryTier
 from openhuman.core.memory_bias import CognitiveShift, MemoryBiasPlugin
+from openhuman.core.milieu import NeuromodulatoryField
 from openhuman.core.modulator import (
     EngagementLevel,
     InteractionStance,
@@ -20,18 +31,24 @@ from openhuman.core.surface import SurfacePlugin
 
 __all__ = [
     "AmbientContext",
-    "CognitiveBias",
+    "AuditRecord",
+    "AutonomousIntent",
+    "CognitiveAppraisal",
+    "CognitiveImmuneGuard",
     "CognitiveShift",
     "ConsolidationReport",
     "Consolidator",
+    "DigitalContext",
     "DriveImpulse",
+    "DualClockState",
     "Embedder",
     "EngagementLevel",
-    "EventClassifier",
-    "EventType",
+    "EventAppraiser",
     "Identity",
-    "InteractionEvent",
+    "ImmuneCheckResult",
+    "InnateTemperament",
     "InteractionStance",
+    "L0Spine",
     "LLMMessage",
     "LLMProvider",
     "MemoryBiasPlugin",
@@ -39,8 +56,11 @@ __all__ = [
     "MemoryQueryResult",
     "MemoryStore",
     "MemoryTier",
+    "MetabolicBudget",
+    "MetabolicLimits",
     "ModulationDirective",
     "Modulator",
+    "NeuromodulatoryField",
     "OpenHumanEngine",
     "PluginRegistry",
     "PulseAction",
@@ -48,8 +68,11 @@ __all__ = [
     "StateBus",
     "StatePlugin",
     "StateSignal",
+    "StructuralAttentionPriors",
     "SurfacePlugin",
     "TurnResult",
     "TurnTrace",
+    "WorldEvent",
+    "WorldSourceKind",
     "parse_dual_channel",
 ]

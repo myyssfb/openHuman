@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openhuman"
-version = "0.1.0"
-description = "Minimal, pluggable endogenous cognitive runtime kernel (V0.1.0)"
+version = "0.2.0"
+description = "Authentic Digital Life endogenous cognitive runtime kernel (Core V0.2 · Theory PRD V1.1)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

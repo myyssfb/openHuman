@@ -1,4 +1,4 @@
-"""Memory primitive: tiered memory models and pluggable MemoryStore protocol."""
+"""Memory primitive: grounded lived memory models with provenance & MemoryStore protocol — PRD V1.1 §5.2."""
 
 from __future__ import annotations
 
@@ -9,15 +9,15 @@ from pydantic import BaseModel, Field
 
 
 class MemoryTier(str, Enum):
-    """Layered memory structure inspired by cognitive science & Letta/Soul Protocol."""
+    """Layered memory structure (L0 lives in frozen L0Spine; L1/L2 live in MemoryStore)."""
 
-    CORE = "core"  # Always-loaded distilled beliefs / key facts
-    EPISODIC = "episodic"  # Time-stamped events; subject to decay
-    SEMANTIC = "semantic"  # Consolidated long-term knowledge; slow decay
+    CORE = "core"          # L1 Core / distilled enduring anchors
+    EPISODIC = "episodic"  # L2 Grounded lived events with provenance
+    SEMANTIC = "semantic"  # L1 Consolidated self-narrative & semantic insights
 
 
 class MemoryItem(BaseModel):
-    """Single atomic memory entry."""
+    """Single traceable memory entry (100% grounded in WorldEvent / lived experience — Law A1/D4)."""
 
     id: str
     instance_id: str
@@ -28,6 +28,9 @@ class MemoryItem(BaseModel):
     created_at_hour: float = 0.0
     last_accessed_hour: float = 0.0
     access_count: int = 0
+    world_source: str = Field(default="contact_message", description="Origin WorldSourceKind.")
+    entity_id: str | None = Field(default=None, description="Associated external entity_id if applicable.")
+    provenance: str = Field(default="direct_contact", description="Verifiable event/source lineage.")
     tags: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -51,7 +54,7 @@ class Embedder(Protocol):
 
 @runtime_checkable
 class MemoryStore(Protocol):
-    """Pluggable storage & retrieval contract (SQLite default; Mem0/Graphiti adapters possible)."""
+    """Pluggable storage & retrieval contract."""
 
     def add(self, item: MemoryItem) -> MemoryItem:
         """Persist a new memory item."""
@@ -68,6 +71,7 @@ class MemoryStore(Protocol):
         limit: int = 5,
         tiers: list[MemoryTier] | None = None,
         touch: bool = True,
+        entity_id: str | None = None,
     ) -> list[MemoryQueryResult]:
         """Retrieve relevant memories scored by relevance * salience * time-decay retention."""
 

@@ -48,3 +48,21 @@
   └── instances/         # 纯配置实例（workplace_twin / warm_companion）
   ```
 - **未来何时独立拆项目？** 仅当出现重依赖或独立部署需求时（例如：接入 `Graphiti + Neo4j` 独立记忆服务、或独立语音/IM 外壳网关），再按对应 Protocol 拆出独立子项目。
+
+---
+
+## 四、第二阶段竞品源码级核验（2026-12-30：`Miru` / `Noema` / `sophon-realtime`）
+
+> 所有结论均直接核验 `research/` 下浅克隆源码与具体行号，不采信 README 宣传口径。
+
+| 竞品项目 | 许可与技术栈 | 源码核验真实状况 | 值得吸收的设计 | 必须避开的坑 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`kiyotakali/Miru`** (`research/Miru`) | Apache-2.0；Python Flask (`app.py` 4,914 LOC, `core.py` 3,900 LOC) + JSON/Markdown 文件存储，无 SQLite/向量 | 1) **关系系统已实删**：`miru_emotion.py:57-61, 331-351` 因单调饱和锁死 `1.0`，现写死 `{"closeness": 1.0, "trust": 1.0}`；<br>2) **情绪纯 prompt 注入且线上绕过惯性**：`attention_engine.py:1932-1938` 直接用 LLM 输出覆写 `valence/arousal`，且代码中无任何情绪门控行为分支；<br>3) **静默心跳高消耗**：即使用户睡眠/离线，`AttentionEngine` 仍每 1–15 分钟调一次大上下文 LLM（约 120 次/天/人），且无代码级防打扰门控；<br>4) 所有心智模块强耦合 `flask.g` 与 `app.app_context()`。 | 1) 多级非对话世界信号过滤（`sig=2` 仅更新状态不污染记忆，`sig>=3` 经 Jaccard 去重入记忆）；<br>2) **主动发起反馈与未回复冷却**（`proactive_cadence` 防止连续无人理睬时刷屏）；<br>3) 权威身份隔离，禁止把自身回复反写为事实记忆。 | 1) Web 框架全局上下文侵入内核；<br>2) 静默期高频 LLM 轮询；<br>3) 纯 prompt 情绪与线性无阻尼的关系值（必饱和）。 |
+| **`HappyFox001/Noema`** (`research/Noema`) | **AGPL-3.0-only**（禁止抄代码，仅参考架构思路）；TS/Electron + `onnxruntime-node` + `better-sqlite3` | 1) **无动态情绪/关系状态机**：`character-profile/index.ts:341-345` 把 `intimacy/trust` 写死为 `0.6` 从未更新，`EmotionalRuntime`（`emotional-runtime.ts:25-48`）只是无状态打包器；<br>2) **记忆检索未实现查询**：`MemoryEngine.retrieve(_query)`（`memory/index.ts:199-207`）完全忽略 `_query`，无向量/FTS/衰减，且每轮全表 `DELETE` + 字符串拼接重插；<br>3) **无自主主动对话**（仅支持后台工具任务进度播报）；<br>4) **语音工程扎实**：Silero VAD + Smart Turn ONNX 语义端点 + 400ms 持续说话防误打断 + 多泳道可打断管道。 | 1) **被打断记忆（Speaking Interruption Awareness）**：记录半截被打断的发言并注入下一轮上下文，让主体自然承接而非复读；<br>2) 情绪层与后台任务层分离（打断说话不杀后台任务）。 | 1) AGPL-3.0 代码直接复用；<br>2) 忽略查询词的假检索与每轮全表重写 SQLite；<br>3) 静态假情绪字段。 |
+| **`adventists-ai/sophon-realtime`** (`research/sophon-realtime`) | Apache-2.0；端到端全双工语音模型（`DuplexJev` + `Qwen3-ASR` Ear + `Sophon-TTS-Flash`）+ OpenAI Realtime `/v1/realtime` 网关 | 1) 中英文第一梯队，自带全双工打断；<br>2) **Mac MLX 硬件门槛高**：v2 29B 常驻 ~20–24 GB 内存（作者标注未在 32 GB Mac 上验证，实用需 48 GB+ Max/Ultra），仅 v1 4B（~11 GB）能跑在 16 GB Mac；<br>3) **v2 MLX 旁路短板**：`MlxV2Adapter.set_instructions()`（`mlx_v2_adapter.py:495-496`）在未开 tools 时**静默忽略 `session.update` 的 `instructions`** 却仍返回 `session.updated`；且 Mac MLX `/v1/realtime` 丢弃文本 `conversation.item.create`、`say()` 返回 `False`（无法由 Sidecar 触发主动开口）；<br>4) 单进程仅支持 1 路并发，无内置 AEC，且频繁改写 `instructions` 会击穿 KV 前缀缓存。 | 1) **KV 前缀缓存友好**：稳定底色前置、动态状态后置，且仅在心智上下文发生实质变化时再推 `session.update`；<br>2) 后续可作为 48GB+ Mac 或 CUDA GPU 的实验性离线提供方。 | 现阶段不适合作为普通 16–32 GB Mac 开发机的默认离线语音后端。 |
+
+### 本阶段审计得出的 `openHuman` 候选演进方向（暂未改动代码，待确认优先级）
+1. **关系紧张/防备门控 + 未回复退避（`pulse()` 真克制）**：当 `relationship` 张力过高或 `mood` 防备偏高时，代码级强制拦截 `social_connection` 主动打扰（零 LLM 调用）；连续主动开口无人回应时自动抬高阈值并暂停刷屏。
+2. **通用非对话世界感知（`WorldSignal` + `perceive_world()`）**：传感器无关的多级信号过滤（`sig=1` 丢弃、`sig=2` 仅扰动状态不污染记忆、`sig>=3` 经 Jaccard 去重入记忆），让桌面看屏、日程、IoT、游戏事件都能无痛接入内核。
+3. **长周期防饱和、防重复与记忆去重**：关系维度改为渐近阻尼更新（避免 Miru 式的 `1.0` 单调锁死）；记忆写入去重强化（避免长对话膨胀）；自动检测近期回复复读并注入换说法提示；配套长周期稳定性压测。
+4. **标准零依赖 `SidecarAdapter` + 打断感知（`on_interruption`）**：提供给 `openhuman-live`、`Pipecat`、`LiveKit`、DSH 或游戏引擎的标准旁路接口，内置 `instructions_changed` 脏检查保护 KV 前缀缓存，并支持记录语音半截被打断状态。

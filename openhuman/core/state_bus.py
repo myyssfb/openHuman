@@ -1,4 +1,4 @@
-"""Pluggable State & Drive Bus: manages dynamic internal states and endogenous drive impulses."""
+"""Pluggable Layer 4 State & Drive Bus — Theory PRD V1.1 §2, §4 & §6."""
 
 from __future__ import annotations
 
@@ -6,11 +6,13 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from openhuman.core.events import InteractionEvent
+from openhuman.core.events import CognitiveAppraisal, WorldEvent
+from openhuman.core.identity import InnateTemperament
+from openhuman.core.milieu import NeuromodulatoryField
 
 
 class StateSignal(BaseModel):
-    """Actionable cognitive/behavioral hint emitted by a state plugin to the Modulator."""
+    """Actionable cognitive/behavioral hint emitted by a Layer 4 state plugin to the Modulator."""
 
     plugin_name: str
     priority: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -25,26 +27,57 @@ class DriveImpulse(BaseModel):
     """Endogenous motivation signal emitted during idle pulse() ticks (no user input required)."""
 
     plugin_name: str
-    drive_type: str = Field(description="e.g. 'social_connection', 'curiosity', 'rest_reflect'")
+    drive_type: str = Field(
+        description="e.g. 'allostasis_rest', 'epistemic_curiosity', 'open_loop_tension', 'creative_expression', 'peer_connection'"
+    )
     urgency: float = Field(default=0.0, ge=0.0, le=1.0)
-    action_hint: str = Field(default="initiate", description="'initiate', 'reflect', or 'silent'")
+    action_hint: str = Field(default="silent", description="'consolidate', 'explore', 'continue_loop', 'create', 'contact', or 'silent'")
     reason: str
     topic_hint: str = ""
+    target_entity_id: str | None = None
 
 
 @runtime_checkable
 class StatePlugin(Protocol):
-    """Contract for any pluggable dynamic state/drive dimension (mood, relationship, vitality, etc.)."""
+    """Contract for any pluggable Layer 4 state/drive plugin."""
 
     name: str
 
-    def tick(self, elapsed_hours: float) -> None:
-        """Apply natural time decay / homeostatic drift / drive accumulation over elapsed_hours."""
+    def tick_lived(
+        self,
+        elapsed_hours: float,
+        *,
+        milieu: NeuromodulatoryField,
+        temperament: InnateTemperament,
+    ) -> None:
+        """Advance dynamics over actual lived process hours."""
 
-    def on_event(self, event: InteractionEvent) -> dict[str, float]:
-        """Deterministically update internal values from an InteractionEvent and return deltas."""
+    def on_suspension_gap(
+        self,
+        gap_hours: float,
+        *,
+        milieu: NeuromodulatoryField,
+        temperament: InnateTemperament,
+    ) -> None:
+        """Apply Law D1 §2.1 suspension-gap rules (freeze core states / gamma_gap=0.50 phasic damping / wall-clock context_sync)."""
 
-    def emit_signals(self) -> list[StateSignal]:
+    def on_appraisal(
+        self,
+        event: WorldEvent,
+        appraisal: CognitiveAppraisal,
+        *,
+        milieu: NeuromodulatoryField,
+        temperament: InnateTemperament,
+        event_seq: int = 0,
+    ) -> dict[str, float]:
+        """Update internal state deterministically from 4D CognitiveAppraisal and return numeric deltas."""
+
+    def emit_signals(
+        self,
+        *,
+        entity_id: str | None = None,
+        milieu: NeuromodulatoryField | None = None,
+    ) -> list[StateSignal]:
         """Translate current internal values into readable signals for the Modulator."""
 
     def snapshot(self) -> dict[str, Any]:
@@ -55,7 +88,7 @@ class StatePlugin(Protocol):
 
 
 class StateBus:
-    """Domain-agnostic registry and coordinator for pluggable StatePlugin instances."""
+    """Domain-agnostic registry and coordinator for pluggable Layer 4 StatePlugin instances."""
 
     def __init__(self, plugins: list[StatePlugin] | None = None) -> None:
         self._plugins: dict[str, StatePlugin] = {}
@@ -77,58 +110,79 @@ class StateBus:
     def plugin_names(self) -> list[str]:
         return list(self._plugins.keys())
 
-    def tick(self, elapsed_hours: float) -> None:
-        if elapsed_hours <= 0:
+    def tick_lived(
+        self,
+        elapsed_hours: float,
+        *,
+        milieu: NeuromodulatoryField,
+        temperament: InnateTemperament,
+    ) -> None:
+        if elapsed_hours <= 0.0:
             return
         for plugin in self._plugins.values():
-            plugin.tick(elapsed_hours)
+            plugin.tick_lived(elapsed_hours, milieu=milieu, temperament=temperament)
 
-    def apply_event(self, event: InteractionEvent) -> dict[str, dict[str, float]]:
+    def on_suspension_gap(
+        self,
+        gap_hours: float,
+        *,
+        milieu: NeuromodulatoryField,
+        temperament: InnateTemperament,
+    ) -> None:
+        if gap_hours <= 0.0:
+            return
+        for plugin in self._plugins.values():
+            plugin.on_suspension_gap(gap_hours, milieu=milieu, temperament=temperament)
+
+    def apply_appraisal(
+        self,
+        event: WorldEvent,
+        appraisal: CognitiveAppraisal,
+        *,
+        milieu: NeuromodulatoryField,
+        temperament: InnateTemperament,
+        event_seq: int = 0,
+    ) -> dict[str, dict[str, float]]:
         deltas: dict[str, dict[str, float]] = {}
-        events_to_apply: list[InteractionEvent] = [event]
-        for sec_type in event.secondary_events:
-            if sec_type != event.event_type:
-                events_to_apply.append(
-                    InteractionEvent(
-                        raw_text=event.raw_text,
-                        event_type=sec_type,
-                        intensity=round(event.intensity * 0.55, 4),
-                        salience=event.salience,
-                        topics=event.topics,
-                        is_boundary_violation=False,
-                        summary=event.summary,
-                    )
-                )
-
-        for ev in events_to_apply:
-            for name, plugin in self._plugins.items():
-                plugin_delta = plugin.on_event(ev)
-                if not plugin_delta:
-                    continue
-                bucket = deltas.setdefault(name, {})
-                for k, v in plugin_delta.items():
-                    bucket[k] = round(bucket.get(k, 0.0) + v, 4)
+        for name, plugin in self._plugins.items():
+            plugin_delta = plugin.on_appraisal(
+                event,
+                appraisal,
+                milieu=milieu,
+                temperament=temperament,
+                event_seq=event_seq,
+            )
+            if plugin_delta:
+                deltas[name] = {k: round(float(v), 4) for k, v in plugin_delta.items()}
         return deltas
 
-    def collect_signals(self) -> list[StateSignal]:
+    def collect_signals(
+        self,
+        *,
+        entity_id: str | None = None,
+        milieu: NeuromodulatoryField | None = None,
+    ) -> list[StateSignal]:
         signals: list[StateSignal] = []
         for plugin in self._plugins.values():
-            signals.extend(plugin.emit_signals())
+            signals.extend(plugin.emit_signals(entity_id=entity_id, milieu=milieu))
         signals.sort(key=lambda s: s.priority, reverse=True)
         return signals
 
-    def collect_drives(self) -> list[DriveImpulse]:
-        """Collect optional endogenous drive impulses from plugins implementing emit_drives()."""
+    def collect_drives(
+        self,
+        *,
+        milieu: NeuromodulatoryField | None = None,
+        active_entities: list[str] | None = None,
+    ) -> list[DriveImpulse]:
         drives: list[DriveImpulse] = []
         for plugin in self._plugins.values():
             emit_fn = getattr(plugin, "emit_drives", None)
             if callable(emit_fn):
-                drives.extend(emit_fn())
+                drives.extend(emit_fn(milieu=milieu, active_entities=active_entities))
         drives.sort(key=lambda d: d.urgency, reverse=True)
         return drives
 
     def notify_autonomous_action(self, action_type: str, drive: DriveImpulse | None = None) -> None:
-        """Let drive plugins discharge or update state after an autonomous pulse action."""
         for plugin in self._plugins.values():
             hook = getattr(plugin, "on_autonomous_action", None)
             if callable(hook):

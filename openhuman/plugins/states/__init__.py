@@ -1,21 +1,22 @@
-"""Built-in pluggable state & drive dimension modules."""
+"""Built-in pluggable Layer 4 state & drive modules (V0.2 — Theory PRD V1.1)."""
 
-from openhuman.plugins.states.mood import MoodStatePlugin
-from openhuman.plugins.states.relationship import RelationshipStatePlugin
+from openhuman.plugins.states.affect import AffectStatePlugin, ConflictRecord, ReappraisalEvent
+from openhuman.plugins.states.relational_graph import DisclosureTier, RelationalGraphPlugin, RelationalNode
 from openhuman.plugins.states.vitality_drive import VitalityDrivePlugin
-from openhuman.plugins.states.work_boundary import WorkBoundaryStatePlugin
 
 STATE_PLUGIN_REGISTRY: dict[str, type] = {
-    "mood": MoodStatePlugin,
-    "relationship": RelationshipStatePlugin,
+    "affect": AffectStatePlugin,
+    "relational_graph": RelationalGraphPlugin,
     "vitality_drive": VitalityDrivePlugin,
-    "work_boundary": WorkBoundaryStatePlugin,
 }
 
 __all__ = [
-    "MoodStatePlugin",
-    "RelationshipStatePlugin",
+    "AffectStatePlugin",
+    "ConflictRecord",
+    "DisclosureTier",
+    "ReappraisalEvent",
+    "RelationalGraphPlugin",
+    "RelationalNode",
     "STATE_PLUGIN_REGISTRY",
     "VitalityDrivePlugin",
-    "WorkBoundaryStatePlugin",
 ]

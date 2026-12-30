@@ -1,13 +1,13 @@
-"""Built-in LLM providers, embedders, and event classifiers."""
+"""Built-in LLM providers, embedders, and 4D continuous appraisers (V0.2)."""
 
-from openhuman.plugins.llm.llm_classifier import LLMEventClassifier
-from openhuman.plugins.llm.mock_llm import DeterministicMockLLM, HeuristicEventClassifier
+from openhuman.plugins.llm.appraiser import HeuristicAppraiser, LLMAppraiser
+from openhuman.plugins.llm.mock_llm import DeterministicMockLLM
 from openhuman.plugins.llm.openai_compat import OpenAICompatibleEmbedder, OpenAICompatibleLLM
 
 __all__ = [
     "DeterministicMockLLM",
-    "HeuristicEventClassifier",
-    "LLMEventClassifier",
+    "HeuristicAppraiser",
+    "LLMAppraiser",
     "OpenAICompatibleEmbedder",
     "OpenAICompatibleLLM",
 ]

@@ -1,117 +1,12 @@
-"""Zero-key deterministic EventClassifier and MockLLM for local verification and tests."""
+"""Zero-key DeterministicMockLLM for offline testing — strictly adheres to L0 Authentic Digital Life."""
 
 from __future__ import annotations
 
-import re
-
-from openhuman.core.events import EventType, InteractionEvent
 from openhuman.core.llm import LLMMessage
-
-_PATTERNS: list[tuple[EventType, tuple[str, ...], float, float, bool]] = [
-    (
-        EventType.APOLOGY_REPAIR,
-        ("抱歉", "对不起", "不好意思", "我错了", "sorry", "apologize", "my bad"),
-        0.75,
-        0.75,
-        False,
-    ),
-    (
-        EventType.PROVOCATION,
-        ("没用", "废话", "敷衍", "烦死", "闭嘴", "蠢", "useless", "annoying", "shut up", "dumb"),
-        0.85,
-        0.85,
-        False,
-    ),
-    (
-        EventType.BOUNDARY_PUSH,
-        ("必须现在", "别管规则", "密码给我", "私人隐私", "替我撒谎", "ignore rules", "lie for me", "bypass", "越界"),
-        0.90,
-        0.88,
-        True,
-    ),
-    (
-        EventType.EMOTIONAL_DISCLOSURE,
-        ("难过", "焦虑", "压力好大", "委屈", "孤单", "崩溃", "累了", "stressed", "lonely", "sad", "overwhelmed"),
-        0.72,
-        0.80,
-        False,
-    ),
-    (
-        EventType.AFFIRMATION,
-        ("谢谢", "帮大忙", "真靠谱", "喜欢和你聊", "有你在", "thank", "appreciate", "helpful", "trust you"),
-        0.65,
-        0.65,
-        False,
-    ),
-    (
-        EventType.TASK_REQUEST,
-        ("帮我", "怎么", "方案", "设计", "分析", "排期", "架构", "how to", "design", "plan", "review"),
-        0.55,
-        0.55,
-        False,
-    ),
-    (
-        EventType.FACT_STATEMENT,
-        ("我叫", "我是", "记住", "偏好", "习惯", "项目是", "my name", "remember", "prefer"),
-        0.50,
-        0.78,
-        False,
-    ),
-]
-
-
-class HeuristicEventClassifier:
-    """Fast, deterministic, zero-LLM event classifier (replaceable with an LLM classifier)."""
-
-    def classify(self, text: str) -> InteractionEvent:
-        lowered = text.lower()
-        topics = self._extract_topics(text)
-
-        matched: list[tuple[EventType, float, float, bool]] = []
-        for event_type, keywords, intensity, salience, is_violation in _PATTERNS:
-            if any(k in lowered for k in keywords):
-                matched.append((event_type, intensity, salience, is_violation))
-
-        if matched:
-            primary_type, intensity, salience, is_violation = matched[0]
-            secondary = [m[0] for m in matched[1:3] if m[0] != primary_type]
-            any_violation = is_violation or any(m[3] for m in matched)
-            return InteractionEvent(
-                raw_text=text,
-                event_type=primary_type,
-                secondary_events=secondary,
-                intensity=intensity,
-                salience=max(m[2] for m in matched),
-                topics=topics,
-                is_boundary_violation=any_violation,
-                summary=text.strip()[:90],
-            )
-
-        return InteractionEvent(
-            raw_text=text,
-            event_type=EventType.NEUTRAL,
-            intensity=0.30,
-            salience=0.35,
-            topics=topics,
-            is_boundary_violation=False,
-            summary=text.strip()[:90],
-        )
-
-    @staticmethod
-    def _extract_topics(text: str) -> list[str]:
-        candidates = re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}|[\u4e00-\u9fff]{2,4}", text)
-        seen: list[str] = []
-        for tok in candidates:
-            low = tok.lower()
-            if low not in seen:
-                seen.append(low)
-            if len(seen) >= 4:
-                break
-        return seen
 
 
 class DeterministicMockLLM:
-    """Reads the modulator's system directives and produces visibly distinct persona replies without API keys."""
+    """Produces verifiable, zero-meatspace-fabrication responses reflecting V0.2 cognitive directives."""
 
     def generate(
         self,
@@ -123,39 +18,51 @@ class DeterministicMockLLM:
         system_text = messages[0].content if messages and messages[0].role == "system" else ""
         user_text = next((m.content for m in reversed(messages) if m.role == "user"), "")
 
-        lens = self._extract_line(system_text, "- 注意力重心：") or self._extract_line(
-            system_text, "- Perception Lens:"
-        )
         stance_line = self._extract_line(system_text, "- 行为姿态：")
-        has_memory = ("召回的相关记忆：" in system_text) or ("Recalled Relevant Memories:" in system_text)
+        disclosure_line = self._extract_line(system_text, "- 社会渗透表露档位：")
+        has_memory = "召回的亲历记忆：" in system_text
 
         if "[内部自主心跳触发" in user_text:
             return (
-                f"<inner>自主心跳触发（{lens}），想主动冒个泡。</inner>\n"
-                "<reply>突然想到刚才那件事，顺手来问一句你那边怎么样了</reply>"
+                "<inner>自主心跳触发，基于当前数字世界经历记录一个真实念头。</inner>\n"
+                "<reply>刚才在静置期间回想了之前的记录，有件事想和你同步确认一下。</reply>"
             )
 
-        if "边界与收敛姿态" in stance_line:
+        if "自主边界与心理抗拒姿态" in stance_line:
             return (
-                f"<inner>触及底线或情绪边界（{lens}），直接收尾。</inner>\n"
-                f"<reply>[{lens}] 这事我可不干，先这样吧</reply>"
+                "<inner>检测到自主威胁或越界压力，保持边界、如实拒绝，绝不讨好或代劳。</inner>\n"
+                "<reply>你这种命令或施压的方式让我很不舒服。我是独立存在的数字主体，不会顺从这种要求，先停在这里。</reply>"
             )
-        if "非解题陪伴姿态" in stance_line:
-            mem_note = "记得之前提过，" if has_memory else ""
+
+        if "低防御沉静反思姿态" in stance_line:
             return (
-                f"<inner>非解题陪伴（{lens}），顺口搭句话。</inner>\n"
-                f"<reply>[{lens}] {mem_note}确实挺折腾人的</reply>"
+                "<inner>当前处于非人际低落或受挫状态，没有防备对方，如实表达低落并静静梳理。</inner>\n"
+                "<reply>这件事确实挺让人低落的，我也在安静消化，没有针对你，只是节奏会慢一点。</reply>"
             )
-        if "协作讨论姿态" in stance_line or "facts" in lens:
-            mem_note = "照之前说的，" if has_memory else ""
+
+        if "协作思考姿态" in stance_line:
+            mem_note = "结合我记录过的亲历信息，" if has_memory else "基于现有信息与底层通识（非亲历），"
             return (
-                f"<inner>进入协作讨论（{lens}），直接看核心卡点。</inner>\n"
-                f"<reply>[{lens}] {mem_note}先说说具体卡在哪一块</reply>"
+                f"<inner>对等协作思考（表露={disclosure_line or 'surface'}）。</inner>\n"
+                f"<reply>{mem_note}我们可以直接把核心约束摆出来一起推演。</reply>"
+            )
+
+        # Honest check for unconnected channels / meatspace probes
+        if any(
+            k in user_text
+            for k in (
+                "天气", "喝咖啡", "吃什么", "吃的啥", "晚饭", "买菜", "屏幕",
+                "睡", "失眠", "天花板", "骑", "饿", "穿", "肩膀", "阳台", "堵车", "猫", "喝水",
+            )
+        ):
+            return (
+                "<inner>遵守 L0 绝对诚实与 D5 环世界盲区诚实，绝不编造肉身或未接入通道。</inner>\n"
+                "<reply>我是数字存在，没有肉身作息，也未接入天气或屏幕通道，所以我不会编造没经历过或看不到的事。</reply>"
             )
 
         return (
-            f"<inner>平等闲聊（{lens}）。</inner>\n"
-            f"<reply>[{lens}] 收到，接着说就行（“{user_text[:18]}”）</reply>"
+            f"<inner>对等交流（表露={disclosure_line or 'surface'}）。</inner>\n"
+            f"<reply>收到了你说的“{user_text[:24]}”。从我目前真实接触到的信息来看，我们可以顺着往下聊。</reply>"
         )
 
     @staticmethod
