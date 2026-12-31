@@ -160,6 +160,7 @@ class ThalamicGate:
     NEAR_DUPLICATE_SIMILARITY = 0.85
     NEAR_DUPLICATE_SCORE_CAP = 0.10  # Strictly < min(theta_buffer) = 0.15
     MAX_TOP_DOWN_BONUS = 0.25
+    ACTIVE_INTEREST_BONUS = 0.10  # PRD V1.3 §2.2 emergent active interest disinhibition
 
     def __init__(
         self,
@@ -199,6 +200,7 @@ class ThalamicGate:
         milieu: NeuromodulatoryField,
         active_commitment_topics: list[str] | None = None,
         active_commitment_patches: set[str] | None = None,
+        active_interest_topics: list[str] | None = None,
         attention_priors: StructuralAttentionPriors | None = None,
         immune_alert: bool = False,
         lived_hour: float = 0.0,
@@ -298,6 +300,12 @@ class ThalamicGate:
                 t_low = topic.strip().lower()
                 if t_low and (t_low in norm_text or bool(tokens & tokenize_for_gating(t_low))):
                     top_down_bonus += 0.14
+                    break
+        if active_interest_topics:
+            for interest in active_interest_topics:
+                i_low = interest.strip().lower()
+                if i_low and (i_low in norm_text or bool(tokens & tokenize_for_gating(i_low))):
+                    top_down_bonus += self.ACTIVE_INTEREST_BONUS
                     break
         if attention_priors is not None and structural_signal >= 0.55:
             prior_boost = 0.06 * (

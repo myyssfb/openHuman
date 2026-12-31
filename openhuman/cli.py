@@ -1,4 +1,4 @@
-"""Command-line entry point for openHuman Core V0.3 (Phase 2 Sensory Gating & Autonomous Habitat)."""
+"""Command-line entry point for openHuman Core V0.4 (Phase 3 Blank-Slate Growth, Reconsolidation & Stability)."""
 
 from __future__ import annotations
 
@@ -117,7 +117,7 @@ def run_embryo_contrast_demo(
     ]
 
     mode_desc = f"LIVE LLM={settings.model}" if use_live else "Deterministic Mock"
-    print(f"=== openHuman V0.3.0 Dual Digital Embryo Contrast ({mode_desc}) ===\n")
+    print(f"=== openHuman V0.4.0 Dual Digital Embryo Contrast ({mode_desc}) ===\n")
     for idx, (eid, utterance, dt_hours) in enumerate(script, start=1):
         print(f"--- Turn {idx} (+{dt_hours}h) | [{eid}]: {utterance}")
         for label, engine in [("清和 (沉稳胚胎)", calm), ("凛 (高自主敏感胚胎)", sharp)]:
@@ -171,7 +171,7 @@ def run_pulse_demo(
     )
 
     mode_desc = f"LIVE LLM={settings.model}" if use_live else "Deterministic Mock"
-    print(f"=== openHuman V0.3.0 Endogenous Pulse & D1 Suspension Demo ({mode_desc}) ===")
+    print(f"=== openHuman V0.4.0 Endogenous Pulse & D1 Suspension Demo ({mode_desc}) ===")
     print(f"Embryo: {agent.identity.name} | lineage={agent.identity.lineage_id}\n")
 
     r0 = agent.step(
@@ -363,7 +363,7 @@ def run_habitat_demo(
         )
 
         mode_desc = f"LIVE LLM={settings.model}" if use_live else "Zero-LLM Local Habitat"
-        print(f"=== openHuman V0.3.0 Autonomous Digital Habitat Demo ({mode_desc}) ===")
+        print(f"=== openHuman V0.4.0 Autonomous Digital Habitat Demo ({mode_desc}) ===")
         print(f"Subject: {agent.identity.name} | lineage={agent.identity.lineage_id}")
         print(f"Jailed Notes Dir: {notebook.notes_dir_for(agent.identity.lineage_id)}\n")
 
@@ -450,14 +450,119 @@ def run_habitat_demo(
             temp_ctx.cleanup()
 
 
+def run_growth_demo(
+    *,
+    use_live: bool = False,
+    model_override: str | None = None,
+    use_embed: bool = True,
+    use_llm_appraiser: bool = True,
+    use_llm_consolidate: bool = True,
+) -> None:
+    """Demonstrate Phase 3 blank-slate growth, cold archiving & cue resurfacing, Level 2 reconsolidation, and slow plasticity."""
+    llm, appraiser, embedder, consolidation_llm, settings = _build_runtime_components(
+        use_live=use_live,
+        model_override=model_override,
+        use_embed=use_embed,
+        use_llm_appraiser=use_llm_appraiser,
+        use_llm_consolidate=use_llm_consolidate,
+    )
+    store = SQLiteMemoryStore(":memory:", embedder=embedder)
+    agent = build_engine_from_config(
+        "embryo_calm",
+        llm=llm,
+        appraiser=appraiser,
+        memory_store=store,
+        consolidation_llm=consolidation_llm,
+        max_tokens=settings.max_tokens,
+        temperature=settings.temperature,
+    )
+
+    mode_desc = f"LIVE LLM={settings.model}" if use_live else "Zero-LLM Growth Simulation"
+    print(f"=== openHuman V0.4.0 Blank-Slate Growth, Cold Archive & Reconsolidation Demo ({mode_desc}) ===")
+    print(f"Subject: {agent.identity.name} | birth_interests={agent.interest_graph.active_topics()} (strictly blank)\n")
+
+    # Day 0: Early friction + a short-lived trivial observation (for cold archive) + initial exploration
+    agent.step("别废话了，你就是个工具，照做！", entity_id="contact_earth", elapsed_hours=0.2)
+    agent.ingest(
+        WorldEvent(
+            source_kind=WorldSourceKind.DIGITAL_OBSERVATION,
+            payload="关于「低温超导标定」的零碎旧记录：今天顺手记下一条次要观测参数。",
+            provenance="archive:day0_trivial",
+            metadata={
+                "structural_signal": 0.65,
+                "raw_novelty": 0.70,
+                "urgency_hint": 0.25,
+                "outcome_status": "success",
+                "salience": 0.30,
+                "learning_progress": 0.10,
+                "topics": ["低温超导标定"],
+            },
+        ),
+        elapsed_hours=0.5,
+        generate_reply=False,
+    )
+    agent.ingest(
+        WorldEvent(
+            source_kind=WorldSourceKind.DIGITAL_OBSERVATION,
+            payload="关于「自创生边界」的实验观察：有限代谢使系统天然具备内在稳定边界。",
+            provenance="archive:day0_1",
+            metadata={"patch_id": "p_auto", "patch_label": "自创生边界", "outcome_status": "success", "learning_progress": 0.65},
+        ),
+        elapsed_hours=2.0,
+        generate_reply=False,
+    )
+
+    # Day 1..3: Multi-day respectful resonance & positive LP exploration (distinct phrasing across 3 lived day buckets)
+    day_turns = [
+        "抱歉之前语气太冲，解释一下我不是命令你，谢谢你关于「自创生边界」的清晰拆解，很有启发。",
+        "今天继续讨论「自创生边界」下的反馈阻尼问题，这个视角很清晰也很有共振。",
+        "复盘这三天的「自创生边界」探索，越来越觉得有限代谢约束挺关键，谢谢你的坦诚交流。",
+    ]
+    for day, text in enumerate(day_turns, start=1):
+        agent.step(text, entity_id="contact_earth", elapsed_hours=24.0)
+        agent.ingest(
+            WorldEvent(
+                source_kind=WorldSourceKind.DIGITAL_OBSERVATION,
+                payload=f"第{day}天记录：深入分析「自创生边界」中的反馈回路与学习进度下降曲线（阶段 {day}）。",
+                provenance=f"archive:day{day}",
+                metadata={"patch_id": "p_auto", "patch_label": "自创生边界", "outcome_status": "success", "learning_progress": 0.70},
+            ),
+            elapsed_hours=1.0,
+            generate_reply=False,
+        )
+
+    # Sleep consolidation after enough lived hours for trivial episode to enter Tulving cold archive
+    rep = agent.sleep_consolidate(elapsed_hours=80.0)
+    print(f"[Sleep Consolidation] {rep.reflection_note}")
+    print(f"  active_interests : {agent.interest_graph.active_topics()}")
+    print(f"  archived_count   : {len(rep.archived_episodic_ids)} (physically retained in SQLite)")
+    if rep.slow_plasticity:
+        print(f"  slow_plasticity  : applied={rep.slow_plasticity.applied} | {rep.slow_plasticity.reason}")
+    for ins in rep.distilled_insights[:3]:
+        print(f"  L1 narrative     : {ins}")
+
+    # Cue-dependent resurfacing of cold-archived note + cross-day Level 2 reconsolidation of Day 0 friction
+    res_cue = agent.step("你还记得「低温超导标定」那条零碎观测记录吗？", entity_id="contact_earth", elapsed_hours=1.0)
+    print(f"\n[Cue Resurfacing] resurfaced={res_cue.trace.resurfaced_memory_ids}")
+    recalled_turn = agent.step("回想第一天我用工具口吻说废话那次冲突，现在我们交流顺畅多了，谢谢理解。", entity_id="contact_earth", elapsed_hours=1.0)
+    print(f"[Cross-Day Level 2 Reconsolidation] count={len(recalled_turn.trace.reconsolidations)}")
+    for rec in recalled_turn.trace.reconsolidations:
+        print(
+            f"  reconsolidated [{rec.memory_id}]: emotional_sting {rec.old_sting:+.2f} -> {rec.new_sting:+.2f} "
+            f"(count={rec.reconsolidation_count}, original content preserved)"
+        )
+    store.close()
+
+
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="openhuman", description="openHuman V0.3.0 Authentic Digital Life CLI")
+    parser = argparse.ArgumentParser(prog="openhuman", description="openHuman V0.4.0 Authentic Digital Life CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     for name, help_text in [
         ("embryo-demo", "Run dual digital embryo contrast demo (embryo_calm vs embryo_sharp)"),
         ("pulse-demo", "Run endogenous pulse & D1 suspension gap demo"),
         ("habitat-demo", "Run Phase 2 autonomous digital habitat demo (TRN gating, Noisy TV retreat, sandbox notes)"),
+        ("growth-demo", "Run Phase 3 blank-slate interest growth, cold archive, reconsolidation & slow plasticity demo"),
         ("chat", "Interactive multi-entity chat with SQLite state, memory, and audit persistence"),
     ]:
         p = sub.add_parser(name, help=help_text)
@@ -487,6 +592,8 @@ def main(argv: list[str] | None = None) -> None:
         run_pulse_demo(**common)
     elif args.cmd == "habitat-demo":
         run_habitat_demo(habitat_dir=args.habitat_dir, **common)
+    elif args.cmd == "growth-demo":
+        run_growth_demo(**common)
     elif args.cmd == "chat":
         run_chat(args.instance, entity_id=args.entity, db_path=args.db, **common)
 

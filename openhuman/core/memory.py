@@ -1,4 +1,4 @@
-"""Memory primitive: grounded lived memory models with provenance & MemoryStore protocol — PRD V1.1 §5.2."""
+"""Memory primitive: grounded lived memory models with provenance, cold archive & reconsolidation — PRD V1.3 §5.2-5.3."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ class MemoryTier(str, Enum):
     """Layered memory structure (L0 lives in frozen L0Spine; L1/L2 live in MemoryStore)."""
 
     CORE = "core"          # L1 Core / distilled enduring anchors
-    EPISODIC = "episodic"  # L2 Grounded lived events with provenance
-    SEMANTIC = "semantic"  # L1 Consolidated self-narrative & semantic insights
+    EPISODIC = "episodic"  # L2 Grounded lived events with provenance & cold archive support
+    SEMANTIC = "semantic"  # L1 Consolidated first-person self-narrative & viewpoint evolution
 
 
 class MemoryItem(BaseModel):
@@ -34,14 +34,36 @@ class MemoryItem(BaseModel):
     tags: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
+    # Phase 3 (PRD V1.3 §5.2-5.3): Tulving Cold Archive, Nader Level 2 Reconsolidation & L1 Viewpoint Lineage
+    emotional_sting: float = Field(
+        default=0.0,
+        ge=-1.0,
+        le=1.0,
+        description="Plastic affective sting weight updated via Level 2 reconsolidation without altering content.",
+    )
+    archived: bool = Field(
+        default=False,
+        description="True when moved to Tulving cold archive (physically retained, excluded from routine recall).",
+    )
+    archived_at_hour: float | None = Field(default=None, description="Lived hour when moved into cold archive.")
+    reconsolidation_count: int = Field(default=0, ge=0)
+    supersedes_id: str | None = Field(
+        default=None,
+        description="For L1 SEMANTIC self-narrative: ID of earlier belief/insight revised by this entry.",
+    )
+
 
 class MemoryQueryResult(BaseModel):
-    """Memory item paired with its effective retrieval score."""
+    """Memory item paired with its effective retrieval score and cold-archive resurfacing flag."""
 
     item: MemoryItem
     retention: float = Field(ge=0.0, le=1.0)
     relevance: float = Field(ge=0.0, le=1.0)
     score: float = Field(ge=0.0)
+    resurfaced: bool = Field(
+        default=False,
+        description="True if this result was cue-dependently resurfaced from the Tulving cold archive.",
+    )
 
 
 @runtime_checkable
@@ -72,14 +94,21 @@ class MemoryStore(Protocol):
         tiers: list[MemoryTier] | None = None,
         touch: bool = True,
         entity_id: str | None = None,
+        allow_resurface: bool = True,
     ) -> list[MemoryQueryResult]:
-        """Retrieve relevant memories scored by relevance * salience * time-decay retention."""
+        """Retrieve relevant active memories, with optional cue-dependent cold-archive resurfacing."""
 
-    def list_by_tier(self, instance_id: str, tier: MemoryTier) -> list[MemoryItem]:
-        """List all memories in a specific tier."""
+    def list_by_tier(
+        self,
+        instance_id: str,
+        tier: MemoryTier,
+        *,
+        include_archived: bool = False,
+    ) -> list[MemoryItem]:
+        """List memories in a specific tier (excluding cold-archived items by default)."""
 
     def delete(self, memory_id: str) -> bool:
-        """Delete a memory by ID."""
+        """Delete a memory by ID (sleep consolidation uses cold archiving instead of deletion)."""
 
     def update(self, item: MemoryItem) -> MemoryItem:
         """Update an existing memory item."""

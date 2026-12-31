@@ -1,4 +1,4 @@
-"""SQLiteMemoryStore: zero-external-service tiered memory + provenance + Physics Law 4 audit_logs."""
+"""SQLiteMemoryStore (V0.4 · PRD V1.3): Tiered Memory, Tulving Cold Archive, Cue Resurfacing & Audit Logs."""
 
 from __future__ import annotations
 
@@ -14,6 +14,21 @@ from openhuman.core.memory import Embedder, MemoryItem, MemoryQueryResult, Memor
 
 logger = logging.getLogger(__name__)
 _WORD_RE = re.compile(r"[a-zA-Z0-9_]+|[\u4e00-\u9fff]")
+
+_SYSTEM_MEMORY_TAGS = frozenset(
+    {
+        "contact_message",
+        "digital_observation",
+        "action_outcome",
+        "temporal_tick",
+        "suspension_gap",
+        "autonomy_threat",
+        "non_interpersonal_setback",
+        "llm_distilled",
+        "sleep_consolidation",
+        "seed_constitution",
+    }
+)
 
 
 def _tokenize(text: str) -> set[str]:
@@ -45,8 +60,22 @@ def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
     return max(0.0, min(1.0, dot / (norm_a * norm_b)))
 
 
+def _is_non_system_topic_tag(tag: str) -> bool:
+    clean = tag.strip().lower()
+    if len(clean) < 2:
+        return False
+    if clean in _SYSTEM_MEMORY_TAGS:
+        return False
+    if clean.startswith(("entity:", "pattern:", "interest:")):
+        return False
+    return True
+
+
 class SQLiteMemoryStore:
-    """Zero-dependency SQLite tiered memory store + runtime snapshots + local audit_logs (Physics Law 4)."""
+    """Zero-dependency SQLite tiered memory store + Tulving cold archive + runtime snapshots + audit_logs."""
+
+    CUE_STRONG_REL_THRESHOLD = 0.55
+    CUE_TAG_REL_THRESHOLD = 0.35
 
     def __init__(
         self,
@@ -81,11 +110,16 @@ class SQLiteMemoryStore:
                     provenance TEXT NOT NULL DEFAULT 'direct_contact',
                     tags_json TEXT NOT NULL,
                     metadata_json TEXT NOT NULL,
-                    embedding_json TEXT
+                    embedding_json TEXT,
+                    emotional_sting REAL NOT NULL DEFAULT 0.0,
+                    archived INTEGER NOT NULL DEFAULT 0,
+                    archived_at_hour REAL,
+                    reconsolidation_count INTEGER NOT NULL DEFAULT 0,
+                    supersedes_id TEXT
                 )
                 """
             )
-            # Seamless auto-migration for older V0.0.1 / V0.1.0 databases
+            # Seamless auto-migration for older V0.0.1 / V0.1.0 / V0.2.0 / V0.3.0 databases
             cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(memories)").fetchall()}
             if "embedding_json" not in cols:
                 self._conn.execute("ALTER TABLE memories ADD COLUMN embedding_json TEXT")
@@ -95,12 +129,25 @@ class SQLiteMemoryStore:
                 self._conn.execute("ALTER TABLE memories ADD COLUMN entity_id TEXT")
             if "provenance" not in cols:
                 self._conn.execute("ALTER TABLE memories ADD COLUMN provenance TEXT NOT NULL DEFAULT 'direct_contact'")
+            if "emotional_sting" not in cols:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN emotional_sting REAL NOT NULL DEFAULT 0.0")
+            if "archived" not in cols:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+            if "archived_at_hour" not in cols:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN archived_at_hour REAL")
+            if "reconsolidation_count" not in cols:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN reconsolidation_count INTEGER NOT NULL DEFAULT 0")
+            if "supersedes_id" not in cols:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN supersedes_id TEXT")
 
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_instance_tier ON memories(instance_id, tier)"
             )
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_instance_entity ON memories(instance_id, entity_id)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memories_instance_archived ON memories(instance_id, tier, archived)"
             )
             self._conn.execute(
                 """
@@ -238,6 +285,11 @@ class SQLiteMemoryStore:
             provenance=row["provenance"] or "direct_contact",
             tags=json.loads(row["tags_json"]),
             metadata=json.loads(row["metadata_json"]),
+            emotional_sting=max(-1.0, min(1.0, float(row["emotional_sting"] or 0.0))),
+            archived=bool(row["archived"]),
+            archived_at_hour=float(row["archived_at_hour"]) if row["archived_at_hour"] is not None else None,
+            reconsolidation_count=max(0, int(row["reconsolidation_count"] or 0)),
+            supersedes_id=row["supersedes_id"],
         )
 
     def add(self, item: MemoryItem) -> MemoryItem:
@@ -253,8 +305,10 @@ class SQLiteMemoryStore:
                     id, instance_id, tier, content, salience, half_life_hours,
                     created_at_hour, last_accessed_hour, access_count,
                     world_source, entity_id, provenance,
-                    tags_json, metadata_json, embedding_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    tags_json, metadata_json, embedding_json,
+                    emotional_sting, archived, archived_at_hour,
+                    reconsolidation_count, supersedes_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item.id,
@@ -272,27 +326,111 @@ class SQLiteMemoryStore:
                     json.dumps(item.tags, ensure_ascii=False),
                     json.dumps(item.metadata, ensure_ascii=False),
                     json.dumps(vector) if vector is not None else None,
+                    max(-1.0, min(1.0, float(item.emotional_sting))),
+                    1 if item.archived else 0,
+                    item.archived_at_hour,
+                    max(0, int(item.reconsolidation_count)),
+                    item.supersedes_id,
                 ),
             )
         return item
 
     def update(self, item: MemoryItem) -> MemoryItem:
+        """Update mutable memory fields while preserving existing embedding vector if available."""
+        existing = self._conn.execute(
+            "SELECT embedding_json FROM memories WHERE id = ?",
+            (item.id,),
+        ).fetchone()
+        if existing is not None:
+            with self._conn:
+                self._conn.execute(
+                    """
+                    UPDATE memories
+                    SET content = ?, salience = ?, half_life_hours = ?,
+                        last_accessed_hour = ?, access_count = ?,
+                        tags_json = ?, metadata_json = ?,
+                        emotional_sting = ?, archived = ?, archived_at_hour = ?,
+                        reconsolidation_count = ?, supersedes_id = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        item.content,
+                        item.salience,
+                        item.half_life_hours,
+                        item.last_accessed_hour,
+                        item.access_count,
+                        json.dumps(item.tags, ensure_ascii=False),
+                        json.dumps(item.metadata, ensure_ascii=False),
+                        max(-1.0, min(1.0, float(item.emotional_sting))),
+                        1 if item.archived else 0,
+                        item.archived_at_hour,
+                        max(0, int(item.reconsolidation_count)),
+                        item.supersedes_id,
+                        item.id,
+                    ),
+                )
+            return item
         return self.add(item)
+
+    def archive(self, memory_id: str, archived_at_hour: float) -> bool:
+        """Move an episodic memory into the Tulving cold archive WITHOUT physical deletion."""
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE memories SET archived = 1, archived_at_hour = ? WHERE id = ? AND archived = 0",
+                (float(archived_at_hour), memory_id),
+            )
+            return cur.rowcount > 0
 
     def delete(self, memory_id: str) -> bool:
         with self._conn:
             cur = self._conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
             return cur.rowcount > 0
 
-    def get_core(self, instance_id: str) -> list[MemoryItem]:
-        return self.list_by_tier(instance_id, MemoryTier.CORE)
+    def get_by_id(self, memory_id: str) -> MemoryItem | None:
+        row = self._conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+        return self._row_to_item(row) if row is not None else None
 
-    def list_by_tier(self, instance_id: str, tier: MemoryTier) -> list[MemoryItem]:
-        rows = self._conn.execute(
-            "SELECT * FROM memories WHERE instance_id = ? AND tier = ? ORDER BY created_at_hour ASC",
-            (instance_id, tier.value),
-        ).fetchall()
+    def get_core(self, instance_id: str) -> list[MemoryItem]:
+        return self.list_by_tier(instance_id, MemoryTier.CORE, include_archived=False)
+
+    def list_by_tier(
+        self,
+        instance_id: str,
+        tier: MemoryTier,
+        *,
+        include_archived: bool = False,
+    ) -> list[MemoryItem]:
+        if include_archived:
+            rows = self._conn.execute(
+                "SELECT * FROM memories WHERE instance_id = ? AND tier = ? ORDER BY created_at_hour ASC",
+                (instance_id, tier.value),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM memories WHERE instance_id = ? AND tier = ? AND archived = 0 ORDER BY created_at_hour ASC",
+                (instance_id, tier.value),
+            ).fetchall()
         return [self._row_to_item(r) for r in rows]
+
+    def _fetch_scoped_rows(
+        self,
+        instance_id: str,
+        target_tiers: list[MemoryTier],
+        *,
+        archived_flag: int,
+        entity_id: str | None,
+    ) -> list[sqlite3.Row]:
+        placeholders = ",".join("?" for _ in target_tiers)
+        if entity_id is not None:
+            return self._conn.execute(
+                f"SELECT * FROM memories WHERE instance_id = ? AND tier IN ({placeholders}) "
+                "AND archived = ? AND (entity_id = ? OR entity_id IS NULL)",
+                [instance_id, *[t.value for t in target_tiers], archived_flag, entity_id],
+            ).fetchall()
+        return self._conn.execute(
+            f"SELECT * FROM memories WHERE instance_id = ? AND tier IN ({placeholders}) AND archived = ?",
+            [instance_id, *[t.value for t in target_tiers], archived_flag],
+        ).fetchall()
 
     def search(
         self,
@@ -304,31 +442,23 @@ class SQLiteMemoryStore:
         tiers: list[MemoryTier] | None = None,
         touch: bool = True,
         entity_id: str | None = None,
+        allow_resurface: bool = True,
     ) -> list[MemoryQueryResult]:
         target_tiers = tiers or [MemoryTier.EPISODIC, MemoryTier.SEMANTIC]
-        placeholders = ",".join("?" for _ in target_tiers)
-        # Multi-entity isolation: when querying for a specific entity_id, include memories tied to that entity
-        # OR non-entity personal digital observations (entity_id IS NULL), NEVER leak another contact's conflict!
-        if entity_id is not None:
-            rows = self._conn.execute(
-                f"SELECT * FROM memories WHERE instance_id = ? AND tier IN ({placeholders}) "
-                "AND (entity_id = ? OR entity_id IS NULL)",
-                [instance_id, *[t.value for t in target_tiers], entity_id],
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                f"SELECT * FROM memories WHERE instance_id = ? AND tier IN ({placeholders})",
-                [instance_id, *[t.value for t in target_tiers]],
-            ).fetchall()
+        active_rows = self._fetch_scoped_rows(
+            instance_id,
+            target_tiers,
+            archived_flag=0,
+            entity_id=entity_id,
+        )
 
-        if not rows:
-            return []
-
-        query_tokens = _tokenize(query)
-        query_vec = self._safe_embed(query) if query.strip() else None
+        query_clean = query.strip()
+        query_lower = query_clean.lower()
+        query_tokens = _tokenize(query_clean)
+        query_vec = self._safe_embed(query_clean) if query_clean else None
 
         scored: list[MemoryQueryResult] = []
-        for row in rows:
+        for row in active_rows:
             item = self._row_to_item(row)
             age = max(0.0, current_hour - item.last_accessed_hour)
             effective_half_life = item.half_life_hours * (1.0 + 0.25 * item.access_count)
@@ -358,11 +488,77 @@ class SQLiteMemoryStore:
                         retention=round(retention, 4),
                         relevance=round(min(1.0, relevance), 4),
                         score=round(score, 4),
+                        resurfaced=False,
                     )
                 )
 
         scored.sort(key=lambda r: r.score, reverse=True)
         top_results = scored[:limit]
+
+        # Tulving Cue-Dependent Resurfacing (PRD V1.3 §5.2.1): at most 1 highest-match cold-archived item
+        resurfaced_result: MemoryQueryResult | None = None
+        if allow_resurface and query_clean and limit > 0:
+            archived_rows = self._fetch_scoped_rows(
+                instance_id,
+                target_tiers,
+                archived_flag=1,
+                entity_id=entity_id,
+            )
+            best_candidate: tuple[float, MemoryItem] | None = None
+            for row in archived_rows:
+                item = self._row_to_item(row)
+                item_tokens = _tokenize(item.content + " " + " ".join(item.tags))
+                if query_tokens and item_tokens:
+                    overlap = len(query_tokens & item_tokens)
+                    coverage = overlap / len(query_tokens)
+                    cosine_lex = min(1.0, overlap / math.sqrt(len(query_tokens) * len(item_tokens)))
+                    cue_lexical = min(1.0, 0.65 * coverage + 0.35 * cosine_lex)
+                else:
+                    cue_lexical = 0.0
+
+                stored_vec_json = row["embedding_json"]
+                if query_vec is not None and stored_vec_json:
+                    stored_vec = json.loads(stored_vec_json)
+                    semantic_rel = _cosine_similarity(query_vec, stored_vec)
+                    cue_rel = self.semantic_weight * semantic_rel + (1.0 - self.semantic_weight) * cue_lexical
+                else:
+                    cue_rel = cue_lexical
+
+                exact_tag_hit = any(
+                    _is_non_system_topic_tag(tag) and tag.strip().lower() in query_lower
+                    for tag in item.tags
+                )
+                eligible = cue_rel >= self.CUE_STRONG_REL_THRESHOLD or (
+                    exact_tag_hit and cue_rel >= self.CUE_TAG_REL_THRESHOLD
+                )
+                if eligible:
+                    if best_candidate is None or cue_rel > best_candidate[0]:
+                        best_candidate = (cue_rel, item)
+
+            if best_candidate is not None:
+                best_cue_rel, cand_item = best_candidate
+                if touch:
+                    cand_item.archived = False
+                    cand_item.archived_at_hour = None
+                    cand_item.last_accessed_hour = current_hour
+                    cand_item.access_count += 1
+                    with self._conn:
+                        self._conn.execute(
+                            """
+                            UPDATE memories
+                            SET archived = 0, archived_at_hour = NULL,
+                                last_accessed_hour = ?, access_count = ?
+                            WHERE id = ?
+                            """,
+                            (current_hour, cand_item.access_count, cand_item.id),
+                        )
+                resurfaced_result = MemoryQueryResult(
+                    item=cand_item,
+                    retention=1.0 if touch else 0.25,
+                    relevance=round(min(1.0, best_cue_rel), 4),
+                    score=round(min(1.0, best_cue_rel) * (0.60 + 0.40 * cand_item.salience), 4),
+                    resurfaced=True,
+                )
 
         if touch and top_results:
             with self._conn:
@@ -373,5 +569,12 @@ class SQLiteMemoryStore:
                         "UPDATE memories SET access_count = ?, last_accessed_hour = ? WHERE id = ?",
                         (res.item.access_count, current_hour, res.item.id),
                     )
+
+        if resurfaced_result is not None:
+            if len(top_results) < limit:
+                top_results.append(resurfaced_result)
+            else:
+                top_results[-1] = resurfaced_result
+            top_results.sort(key=lambda r: r.score, reverse=True)
 
         return top_results

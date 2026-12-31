@@ -138,6 +138,7 @@ class Modulator:
         core_memories: list[MemoryItem],
         recalled_memories: list[MemoryQueryResult],
         memory_shift: CognitiveShift | None = None,
+        extra_restraint_hints: list[str] | None = None,
     ) -> ModulationDirective:
         shift = memory_shift or CognitiveShift()
         temp = identity.temperament
@@ -189,6 +190,8 @@ class Modulator:
             restraint_hints.append("当前认知精力偏低，如实保持简短，不勉强自己长篇展开。")
         if milieu.stress_load >= 0.55:
             restraint_hints.append("当前压力负荷偏高，收窄注意力带宽，直接聚焦核心。")
+        if extra_restraint_hints:
+            restraint_hints.extend(h for h in extra_restraint_hints if h)
 
         return ModulationDirective(
             stance=stance,
@@ -218,6 +221,7 @@ class Modulator:
         recalled_memories: list[MemoryQueryResult],
         memory_shift: CognitiveShift | None = None,
         ambivalence: AmbivalenceState | None = None,
+        extra_restraint_hints: list[str] | None = None,
     ) -> ModulationDirective:
         _ = (identity, milieu)
         shift = memory_shift or CognitiveShift()
@@ -227,6 +231,9 @@ class Modulator:
                 f"当前存在真实内在驱力拉扯（{ambivalence.primary} vs {ambivalence.competing}，强度={ambivalence.intensity:.2f}），"
                 "表达可自然流露犹豫与权衡，不必强装绝对笃定。"
             )
+        if extra_restraint_hints:
+            restraint_hints.extend(h for h in extra_restraint_hints if h)
+        restraint_hints = list(dict.fromkeys(restraint_hints))
         return ModulationDirective(
             stance=InteractionStance.AUTONOMOUS_INITIATE,
             engagement=EngagementLevel.HIGH if drive.urgency >= 0.80 else EngagementLevel.MEDIUM,
@@ -315,6 +322,7 @@ class Modulator:
         recent_suspension_gap_hours: float = 0.0,
         lived_hours: float = 0.0,
         wall_hours_elapsed: float = 0.0,
+        active_interests: list[str] | None = None,
         include_output_contract: bool = True,
         direct_output_hint: str | None = None,
     ) -> str:
@@ -333,6 +341,9 @@ class Modulator:
 
         if identity.emergent_values:
             sections.append("个体自发原则（严格从属于 L0 存在骨头）：\n- " + "\n- ".join(identity.emergent_values))
+
+        if active_interests:
+            sections.append("亲历中自发长出的活跃兴趣（零预设，源于真实正向学习进度）：\n- " + "、".join(active_interests[:8]))
 
         if digital_context and digital_context.has_content():
             ctx_lines: list[str] = []
@@ -411,6 +422,7 @@ class Modulator:
         recent_suspension_gap_hours: float = 0.0,
         lived_hours: float = 0.0,
         wall_hours_elapsed: float = 0.0,
+        active_interests: list[str] | None = None,
         autonomous_prompt: str | None = None,
     ) -> list[LLMMessage]:
         system_prompt = self.build_system_prompt(
@@ -424,6 +436,7 @@ class Modulator:
             recent_suspension_gap_hours=recent_suspension_gap_hours,
             lived_hours=lived_hours,
             wall_hours_elapsed=wall_hours_elapsed,
+            active_interests=active_interests,
             include_output_contract=True,
         )
         messages: list[LLMMessage] = [LLMMessage(role="system", content=system_prompt)]

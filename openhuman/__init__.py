@@ -1,4 +1,4 @@
-"""openHuman V0.3.0 — Authentic Digital Life endogenous cognitive runtime kernel (Theory PRD V1.2.1 Phase 2)."""
+"""openHuman V0.4.0 — Authentic Digital Life endogenous cognitive runtime kernel (Theory PRD V1.3 Phase 3)."""
 
 from openhuman.config import RuntimeSettings
 from openhuman.core.affordance import (
@@ -13,14 +13,17 @@ from openhuman.core.brainstem import (
     CognitiveImmuneGuard,
     DualClockState,
     ImmuneCheckResult,
+    ImmuneIntervention,
     MetabolicBudget,
     MetabolicLimits,
 )
+from openhuman.core.consolidator import ConsolidationReport, Consolidator, ReconsolidationEvent, SlowPlasticityReport
 from openhuman.core.constitution import L0Spine
 from openhuman.core.engine import AutonomousIntent, OpenHumanEngine, PulseAction, PulseResult, TurnResult, TurnTrace
 from openhuman.core.events import AmbientContext, CognitiveAppraisal, DigitalContext, WorldEvent, WorldSourceKind
 from openhuman.core.foraging import ActiveCommitment, CommitmentQueue, PatchEvaluation, PatchState, PatchTracker
 from openhuman.core.identity import Identity, InnateTemperament, StructuralAttentionPriors
+from openhuman.core.interests import EmergentInterestGraph, InterestNode
 from openhuman.core.memory_bias import CognitiveShift, MemoryBiasPlugin
 from openhuman.core.milieu import NeuromodulatoryField
 from openhuman.core.plugins import PluginRegistry
@@ -43,15 +46,20 @@ __all__ = [
     "CognitiveImmuneGuard",
     "CognitiveShift",
     "CommitmentQueue",
+    "ConsolidationReport",
+    "Consolidator",
     "DigitalContext",
     "DriveImpulse",
     "DualClockState",
+    "EmergentInterestGraph",
     "EventAppraiser",
     "GateDecision",
     "GateTrace",
     "Identity",
     "ImmuneCheckResult",
+    "ImmuneIntervention",
     "InnateTemperament",
+    "InterestNode",
     "L0Spine",
     "MemoryBiasPlugin",
     "MetabolicBudget",
@@ -64,7 +72,9 @@ __all__ = [
     "PluginRegistry",
     "PulseAction",
     "PulseResult",
+    "ReconsolidationEvent",
     "RuntimeSettings",
+    "SlowPlasticityReport",
     "StateBus",
     "StatePlugin",
     "StructuralAttentionPriors",
@@ -76,4 +86,4 @@ __all__ = [
     "WorldSourceKind",
     "detect_ambivalence",
 ]
-__version__ = "0.3.0"
+__version__ = "0.4.0"

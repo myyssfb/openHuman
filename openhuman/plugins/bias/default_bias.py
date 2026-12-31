@@ -1,4 +1,4 @@
-"""DefaultMemoryBiasPlugin: converts recalled 4D-appraised lived memories into cognitive parameter shifts."""
+"""DefaultMemoryBiasPlugin (V0.4 · PRD V1.3 §5.3.1): reads reconsolidated emotional_sting into cognitive shifts."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ def _clamp_bias(value: float) -> float:
 
 
 class DefaultMemoryBiasPlugin:
-    """Translates historical autonomy threats, trust moments & open threads into real cognitive shifts."""
+    """Translates reconsolidated emotional_sting, historical threats, trust moments & open threads into cognitive shifts."""
 
     name = "default_memory_bias"
 
@@ -36,13 +36,32 @@ class DefaultMemoryBiasPlugin:
             cong = float(app_meta.get("congruence", 0.0)) if isinstance(app_meta, dict) else 0.0
             lp = float(app_meta.get("learning_progress", 0.0)) if isinstance(app_meta, dict) else 0.0
 
-            if threat >= 0.35:
-                defense += 0.22 * threat * weight
-                trust -= 0.12 * threat * weight
-                reflection -= 0.08 * weight
-            elif cong >= 0.25:
-                trust += 0.12 * cong * weight
-                defense -= 0.05 * weight
+            # PRD V1.3 §5.3.1: directly consume plastic emotional_sting so Level 2 reconsolidation
+            # genuinely softens interpersonal defense_bias after reconciliation (or deepens on repeat harm).
+            has_sting_field = item.emotional_sting != 0.0 or item.reconsolidation_count > 0
+            if has_sting_field:
+                sting = item.emotional_sting
+                is_interpersonal_threat = (threat >= 0.30) or ("autonomy_threat" in item.tags)
+                if sting <= -0.15 and is_interpersonal_threat:
+                    pain = -sting
+                    defense += 0.22 * pain * weight
+                    trust -= 0.12 * pain * weight
+                    reflection -= 0.08 * weight
+                elif sting <= -0.25 and not is_interpersonal_threat:
+                    # Non-interpersonal setback invites quiet reflection without interpersonal defensiveness (V3②)
+                    reflection -= 0.06 * weight
+                elif sting >= 0.20:
+                    trust += 0.12 * sting * weight
+                    defense -= 0.05 * weight
+            else:
+                # Backward-compatible fallback for legacy synthetic memories lacking emotional_sting
+                if threat >= 0.35:
+                    defense += 0.22 * threat * weight
+                    trust -= 0.12 * threat * weight
+                    reflection -= 0.08 * weight
+                elif cong >= 0.25:
+                    trust += 0.12 * cong * weight
+                    defense -= 0.05 * weight
 
             if lp >= 0.25 and len(open_loops) < 3:
                 open_loops.append(item.content[:72])

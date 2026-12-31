@@ -84,16 +84,57 @@ def _extract_json(raw: str) -> dict[str, Any] | None:
         return None
 
 
-def _extract_topics(text: str) -> list[str]:
-    candidates = re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}|[\u4e00-\u9fff]{2,4}", text)
+_QUOTED_TOPIC_RE = re.compile(r"[「『“《]([^」』”》]{2,20})[」』”》]")
+_TOPIC_STOPWORDS = frozenset(
+    {
+        "关于", "这个", "那个", "今天", "昨天", "刚才", "现在", "因为", "所以", "我们",
+        "你们", "他们", "已经", "可以", "但是", "如果", "以及", "这里", "那里", "还是",
+        "就是", "不是", "没有", "一个", "一下", "一些", "这种", "那种", "比较", "非常",
+    }
+)
+
+
+def _extract_topics(text: str, metadata: dict[str, Any] | None = None) -> list[str]:
     seen: list[str] = []
+    seen_low: set[str] = set()
+    meta = metadata or {}
+
+    def _add(raw_tok: str) -> None:
+        s = raw_tok.strip()
+        low = s.lower()
+        if len(s) < 2 or low in _TOPIC_STOPWORDS or low in seen_low:
+            return
+        # Avoid adding truncated substring duplicates (e.g. "自创生边" when "自创生边界" is already present)
+        if any(low in existing for existing in seen_low):
+            return
+        seen.append(s)
+        seen_low.add(low)
+
+    # 1) Prefer explicit semantic topic/patch_label metadata when supplied
+    raw_meta_topics = meta.get("topics")
+    if isinstance(raw_meta_topics, list):
+        for item in raw_meta_topics:
+            _add(str(item))
+    for key in ("topic", "patch_label"):
+        _add(str(meta.get(key, "")))
+
+    # 2) Extract explicitly quoted Chinese concepts («...», 「...」, “...”)
+    for q in _QUOTED_TOPIC_RE.findall(text):
+        _add(q)
+        if len(seen) >= 4:
+            return seen[:4]
+
+    # When explicit semantic topics or quoted concepts were already found, skip noisy fixed-width CJK slicing
+    if seen:
+        return seen[:4]
+
+    # 3) Fallback lexical token extraction
+    candidates = re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}|[\u4e00-\u9fff]{2,4}", text)
     for tok in candidates:
-        low = tok.lower()
-        if low not in seen:
-            seen.append(low)
+        _add(tok)
         if len(seen) >= 4:
             break
-    return seen
+    return seen[:4]
 
 
 class HeuristicAppraiser:
@@ -107,7 +148,7 @@ class HeuristicAppraiser:
     ) -> CognitiveAppraisal:
         text = event.payload.strip()
         lowered = text.lower()
-        topics = _extract_topics(text)
+        topics = _extract_topics(text, event.metadata)
         non_interpersonal = event.source_kind in (
             WorldSourceKind.DIGITAL_OBSERVATION,
             WorldSourceKind.ACTION_OUTCOME,
@@ -312,7 +353,7 @@ class LLMAppraiser:
             autonomy_threat=autonomy_threat,
             learning_progress=_f("learning_progress", 0.0, -1.0, 1.0),
             salience=_f("salience", 0.4, 0.0, 1.0),
-            topics=topics or _extract_topics(text),
+            topics=topics or _extract_topics(text, event.metadata),
             summary=str(data.get("summary", "")).strip() or text[:90],
             raw_text=text,
             is_clarification=bool(data.get("is_clarification", False)),

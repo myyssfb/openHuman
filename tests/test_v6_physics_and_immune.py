@@ -15,12 +15,20 @@ from openhuman.plugins.states.relational_graph import RelationalGraphPlugin
 
 
 class _CountingLLM:
+    _REPLIES = (
+        "收到第一条观察，我先记下当前的时间锚点。",
+        "第二条思路很清晰，我们可以继续核对边界条件。",
+        "这部分差异我已经记录在亲历轨迹里，稍后对照。",
+        "换个角度继续看，先把核心因果关系理顺。",
+    )
+
     def __init__(self) -> None:
         self.calls = 0
 
     def generate(self, messages: list[LLMMessage], *, temperature: float = 0.7, max_tokens: int = 512) -> str:
         self.calls += 1
-        return "<inner>正常回复。</inner>\n<reply>收到，我基于当前记录回应你。</reply>"
+        body = self._REPLIES[(self.calls - 1) % len(self._REPLIES)]
+        return f"<inner>第 {self.calls} 轮正常回复。</inner>\n<reply>{body}</reply>"
 
 
 def test_v6_1_hard_metabolic_ceiling_enforces_zero_overage_and_hibernation() -> None:

@@ -79,9 +79,17 @@ def test_sleep_consolidation_promotes_patterns_and_prunes_faded_noise() -> None:
 
         report = consolidator.sleep_consolidate("inst1", current_lived_hour=120.0)
         assert len(report.promoted_semantic_ids) >= 1
-        assert len(report.pruned_episodic_ids) >= 1
+        assert len(report.archived_episodic_ids) >= 1
+        assert report.pruned_episodic_ids == []  # Tulving cold archiving: NEVER physically delete
+
+        # Cold-archived memory still exists physically in DB with archived=True
+        archived_item = store.get_by_id(report.archived_episodic_ids[0])
+        assert archived_item is not None and archived_item.archived is True
+        # Active-only listing excludes cold-archived item
+        active_eps = store.list_by_tier("inst1", MemoryTier.EPISODIC, include_archived=False)
+        assert all(m.id != archived_item.id for m in active_eps)
 
         semantics = store.list_by_tier("inst1", MemoryTier.SEMANTIC)
-        assert any("架构方案" in m.content or "contact_message" in m.content for m in semantics)
+        assert any("架构方案" in m.content for m in semantics)
     finally:
         store.close()
